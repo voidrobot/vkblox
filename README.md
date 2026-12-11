@@ -84,7 +84,46 @@ flowchart LR
 
 ---
 
-## 5. 라이선스 및 저작권 원칙
+## 5. 빌드 및 실행 가이드 (`v0.1.0`)
+
+### 5.1. `qublox_core` 단독 빌드 (ROS 2 비의존, 순수 CMake)
+
+```bash
+cmake -S qublox_core -B build/qublox_core -DCMAKE_BUILD_TYPE=Release
+cmake --build build/qublox_core -j$(nproc)
+ctest --test-dir build/qublox_core --output-on-failure
+
+# 타겟 GPU 역량 및 대역폭 벤치마크
+./build/qublox_core/qublox_phase0_bench
+
+# 종단간 실시간 프로파일 및 연속 소크 테스트
+./build/qublox_core/qublox_e2e_bench --soak-sec 60
+```
+
+### 5.2. ROS 2 워크스페이스 통합 빌드 (`colcon`)
+
+```bash
+source /opt/ros/jazzy/setup.bash
+colcon build --base-paths . --cmake-args -DCMAKE_BUILD_TYPE=Release
+# Nav2 미설치 타겟 보드의 경우:
+# colcon build --base-paths . --packages-skip qublox_nav2 --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+### 5.3. Arduino VENTUNO Q (`Adreno A623`) 실측 성능 요약
+
+| 항목 | 실측치 (`640×480`, `5 cm` 복셀, `1,988` 블록) |
+| :--- | :---: |
+| TSDF Depth 통합 (매 프레임) | Wall `3.88 ms` / GPU `0.99 ms` |
+| Color 통합 (매 프레임) | Wall `1.75 ms` / GPU `0.46 ms` |
+| 2D ESDF 슬라이스 (정적+동적 결합, 매 3프레임) | Wall `4.42 ms` / GPU `2.26 ms` |
+| Marching Cubes 메시 (`55,708` 삼각형, 매 10프레임) | Wall `30.01 ms` / GPU `12.80 ms` |
+| 결합 파이프라인 60초 연속 소크 (`3,342` 프레임) | **`55.69 FPS`**, `VmRSS = 175.49 MiB` (변동 `0.00 MiB`), GPU `36.2 °C` |
+
+상세 단계별 리포트는 `docs/` 디렉터리(`phase0_vulkan_report.md` ~ `phase6_v0_1_0_release_report.md`, `byow_npu_guide.md`)를 참조한다.
+
+---
+
+## 6. 라이선스 및 저작권 원칙
 
 - **라이선스**: 원본 `nvblox`와 동일한 **Apache License 2.0**을 채택한다.
 - **저작권 및 고지 준수**:

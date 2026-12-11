@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <string>
 #include <vector>
 
 namespace {
@@ -83,8 +85,16 @@ double mean(const std::vector<double>& v) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
+    int soak_seconds = 0;
+    for (int i = 1; i < argc; ++i) {
+      std::string arg = argv[i];
+      if (arg == "--soak-sec" && i + 1 < argc) {
+        soak_seconds = std::stoi(argv[++i]);
+      }
+    }
+
     qublox::vk::ContextOptions opts{};
     opts.enable_validation = false;
     qublox::vk::VulkanContext ctx(opts);
@@ -216,6 +226,75 @@ int main() {
     std::cout << "\n--- Combined Pipeline Throughput (Decoupled Rates) ---\n";
     std::cout << "  Total 90 frames wall-clock: " << total_wall_ms << " ms\n";
     std::cout << "  Effective frame time      : " << avg_e2e_ms << " ms (" << (1000.0 / avg_e2e_ms) << " FPS)\n";
+
+    if (soak_seconds > 0) {
+      auto read_vm_rss_mib = []() -> double {
+        std::ifstream f("/proc/self/status");
+        std::string line;
+        while (std::getline(f, line)) {
+          if (line.rfind("VmRSS:", 0) == 0) {
+            size_t kb = 0;
+            std::sscanf(line.c_str(), "VmRSS: %zu kB", &kb);
+            return static_cast<double>(kb) / 1024.0;
+          }
+        }
+        return 0.0;
+      };
+
+      std::cout << "\n=== CONTINUOUS SOAK TEST (" << soak_seconds << " s) ===\n";
+      const auto t_soak_start = std::chrono::steady_clock::now();
+      auto t_win = t_soak_start;
+      uint64_t total_frames = 0;
+      uint64_t win_frames = 0;
+      uint32_t total_evicted = 0;
+      double min_rss = 1e9, max_rss = 0.0;
+
+      while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed_s = std::chrono::duration<double>(now - t_soak_start).count();
+        if (elapsed_s >= static_cast<double>(soak_seconds)) {
+          break;
+        }
+        const int idx = static_cast<int>(total_frames % kKeyframes);
+        mapper.integrate_depth(depths[idx], cam, poses[idx], &masks[idx]);
+        mapper.integrate_color(colors[idx], depths[idx], cam, poses[idx], &masks[idx]);
+        dyn_layer.integrate_dynamic_occupancy(mapper, true);
+        dyn_layer.decay_dynamic_occupancy(mapper);
+        if ((total_frames + 1) % 3 == 0) {
+          (void)dyn_layer.compute_fast_slice_2d(mapper, ecfg, true);
+        }
+        if ((total_frames + 1) % 10 == 0) {
+          mesh_ext.extract_mesh(mapper, mesh);
+        }
+        if ((total_frames + 1) % 30 == 0) {
+          total_evicted += mapper.decay_blocks(poses[idx].t, 5.5f, 60u);
+        }
+        ++total_frames;
+        ++win_frames;
+
+        const double win_s = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - t_win).count();
+        if (win_s >= 10.0) {
+          const double rss = read_vm_rss_mib();
+          min_rss = std::min(min_rss, rss);
+          max_rss = std::max(max_rss, rss);
+          std::cout << "  t=" << std::setw(5) << elapsed_s << "s | win_fps="
+                    << (static_cast<double>(win_frames) / win_s)
+                    << " | active_blocks=" << mapper.active_block_count()
+                    << " | VmRSS=" << rss << " MiB | evicted=" << total_evicted << "\n";
+          win_frames = 0;
+          t_win = std::chrono::steady_clock::now();
+        }
+      }
+      const double final_s = std::chrono::duration<double>(
+          std::chrono::steady_clock::now() - t_soak_start).count();
+      const double final_rss = read_vm_rss_mib();
+      max_rss = std::max(max_rss, final_rss);
+      std::cout << "  SOAK SUMMARY: frames=" << total_frames
+                << ", avg_fps=" << (static_cast<double>(total_frames) / final_s)
+                << ", VmRSS_min/max=" << min_rss << "/" << max_rss << " MiB"
+                << ", total_evicted=" << total_evicted << "\n";
+    }
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "ERROR: " << e.what() << "\n";
