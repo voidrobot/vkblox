@@ -73,6 +73,11 @@ class VulkanEsdfIntegrator {
   size_t slice_2d_capacity_floats_ = 0u;
 };
 
+struct MeshBlockData {
+  Index3D block_index{};
+  io::TriangleMesh mesh;
+};
+
 class VulkanMeshExtractor {
  public:
   VulkanMeshExtractor(
@@ -87,6 +92,13 @@ class VulkanMeshExtractor {
   MeshStats extract_mesh(
       const VulkanTsdfMapper& mapper,
       io::TriangleMesh& out_mesh,
+      float min_weight = 1e-4f);
+
+  // Upstream nvblox integrateBlocksGPU equivalent: extracts meshes only for dirty slots.
+  MeshStats extract_blocks_incremental(
+      const VulkanTsdfMapper& mapper,
+      const std::vector<uint32_t>& target_slots,
+      std::vector<MeshBlockData>& out_blocks,
       float min_weight = 1e-4f);
 
  private:

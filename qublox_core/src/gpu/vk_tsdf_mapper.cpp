@@ -112,6 +112,7 @@ VulkanTsdfMapper::VulkanTsdfMapper(
   buf_color_pool_ = ctx_.create_storage_buffer(
       static_cast<VkDeviceSize>(config_.max_blocks) * kVoxelsPerBlock * sizeof(ColorVoxel), true);
 
+  mesh_dirty_flags_.assign(config_.max_blocks, 0u);
   reset();
 }
 
@@ -148,6 +149,7 @@ VulkanTsdfMapper::~VulkanTsdfMapper() {
 void VulkanTsdfMapper::reset() {
   frame_id_ = 0u;
   last_visible_count_ = 0u;
+  std::fill(mesh_dirty_flags_.begin(), mesh_dirty_flags_.end(), 0u);
 
   auto* keys = static_cast<uint32_t*>(buf_hash_keys_.mapped);
   auto* vals = static_cast<uint32_t*>(buf_hash_values_.mapped);
@@ -370,6 +372,15 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
       1u,
       1u);
   stats.tsdf_ms = (t_tsdf.gpu_ms >= 0.0) ? t_tsdf.gpu_ms : t_tsdf.host_ms;
+
+  // Mark updated slots as dirty for incremental meshing (upstream BlocksToUpdateTracker).
+  const auto* vis = static_cast<const uint32_t*>(buf_visible_slots_.mapped);
+  for (uint32_t i = 0u; i < visible_count; ++i) {
+    const uint32_t s = vis[i];
+    if (s < config_.max_blocks) {
+      mesh_dirty_flags_[s] = 1u;
+    }
+  }
   return stats;
 }
 
@@ -485,6 +496,24 @@ std::vector<uint32_t> VulkanTsdfMapper::collect_active_slots(
   if (min_block_out != nullptr) *min_block_out = min_b;
   if (max_block_out != nullptr) *max_block_out = max_b;
   return slots;
+}
+
+std::vector<uint32_t> VulkanTsdfMapper::consume_mesh_dirty_slots() {
+  std::vector<uint32_t> dirty;
+  const uint32_t limit = allocated_block_count();
+  dirty.reserve(256u);
+  for (uint32_t s = 0u; s < limit; ++s) {
+    if (mesh_dirty_flags_[s] != 0u) {
+      dirty.push_back(s);
+      mesh_dirty_flags_[s] = 0u;
+    }
+  }
+  return dirty;
+}
+
+Index3D VulkanTsdfMapper::block_index_for_slot(uint32_t slot) const {
+  const auto* metas = static_cast<const BlockMetaGpu*>(buf_block_meta_.mapped);
+  return Index3D{metas[slot].bx, metas[slot].by, metas[slot].bz};
 }
 
 void VulkanTsdfMapper::download_tsdf_layer(TsdfLayer& out_layer) const {

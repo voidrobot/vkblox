@@ -1,6 +1,7 @@
 #pragma once
 
 #include "qublox/core/types.hpp"
+#include "qublox/gpu/vk_esdf_mesh.hpp"
 #include "qublox/io/ply_writer.hpp"
 #include "qublox/map/layer.hpp"
 #include "qublox/sensors/camera.hpp"
@@ -13,6 +14,8 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <std_msgs/msg/header.hpp>
 #include <visualization_msgs/msg/marker.hpp>
+
+#include <vector>
 
 namespace qublox::ros {
 
@@ -31,6 +34,13 @@ qublox_msgs::msg::Mesh mesh_to_ros(
     const io::TriangleMesh& mesh,
     const std_msgs::msg::Header& header,
     float block_size_m);
+
+// Converts per-block incremental meshes into qublox_msgs/Mesh (clear=false by default).
+qublox_msgs::msg::Mesh mesh_blocks_to_ros(
+    const std::vector<gpu::MeshBlockData>& blocks,
+    const std_msgs::msg::Header& header,
+    float block_size_m,
+    bool clear = false);
 
 visualization_msgs::msg::Marker mesh_to_marker(
     const io::TriangleMesh& mesh,

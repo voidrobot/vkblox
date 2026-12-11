@@ -217,9 +217,15 @@ void QubloxNode::on_mesh_timer() {
     return;
   }
 
-  io::TriangleMesh mesh{};
-  const auto stats = mesh_ext_->extract_mesh(*mapper_, mesh);
-  if (stats.total_triangles == 0u) {
+  // Incremental block-wise meshing (upstream nvblox BlocksToUpdateTracker + integrateBlocksGPU).
+  const auto dirty_slots = mapper_->consume_mesh_dirty_slots();
+  if (dirty_slots.empty()) {
+    return;
+  }
+
+  std::vector<gpu::MeshBlockData> dirty_blocks;
+  const auto stats = mesh_ext_->extract_blocks_incremental(*mapper_, dirty_slots, dirty_blocks);
+  if (stats.active_blocks == 0u) {
     return;
   }
 
@@ -227,8 +233,16 @@ void QubloxNode::on_mesh_timer() {
   header.stamp = this->now();
   header.frame_id = global_frame_;
 
-  pub_mesh_->publish(mesh_to_ros(mesh, header, block_size_from_voxel_size(voxel_size_)));
-  pub_mesh_marker_->publish(mesh_to_marker(mesh, header));
+  pub_mesh_->publish(
+      mesh_blocks_to_ros(dirty_blocks, header, block_size_from_voxel_size(voxel_size_), false));
+
+  if (pub_mesh_marker_->get_subscription_count() > 0u) {
+    io::TriangleMesh full_mesh{};
+    mesh_ext_->extract_mesh(*mapper_, full_mesh);
+    if (!full_mesh.vertices.empty()) {
+      pub_mesh_marker_->publish(mesh_to_marker(full_mesh, header));
+    }
+  }
 }
 
 void QubloxNode::on_save_ply(

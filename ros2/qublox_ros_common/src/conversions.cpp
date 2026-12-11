@@ -187,6 +187,58 @@ qublox_msgs::msg::Mesh mesh_to_ros(
   return msg;
 }
 
+qublox_msgs::msg::Mesh mesh_blocks_to_ros(
+    const std::vector<gpu::MeshBlockData>& blocks,
+    const std_msgs::msg::Header& header,
+    float block_size_m,
+    bool clear) {
+  qublox_msgs::msg::Mesh msg{};
+  msg.header = header;
+  msg.block_size_m = block_size_m;
+  msg.clear = clear;
+  msg.block_indices.reserve(blocks.size());
+  msg.blocks.reserve(blocks.size());
+
+  for (const auto& b : blocks) {
+    qublox_msgs::msg::Index3D bidx{};
+    bidx.x = b.block_index.x;
+    bidx.y = b.block_index.y;
+    bidx.z = b.block_index.z;
+    msg.block_indices.push_back(bidx);
+
+    qublox_msgs::msg::MeshBlock blk{};
+    const size_t nverts = b.mesh.vertices.size();
+    blk.vertices.resize(nverts);
+    blk.normals.resize(nverts);
+    blk.colors.resize(nverts);
+    blk.triangles.resize(nverts);
+
+    for (size_t i = 0; i < nverts; ++i) {
+      blk.vertices[i].x = b.mesh.vertices[i].x;
+      blk.vertices[i].y = b.mesh.vertices[i].y;
+      blk.vertices[i].z = b.mesh.vertices[i].z;
+
+      blk.normals[i].x = b.mesh.normals[i].x;
+      blk.normals[i].y = b.mesh.normals[i].y;
+      blk.normals[i].z = b.mesh.normals[i].z;
+
+      uint8_t r = 180, g = 180, b_c = 180, a = 255;
+      if (i < b.mesh.rgba_colors.size()) {
+        unpack_rgba8(b.mesh.rgba_colors[i], r, g, b_c, a);
+      }
+      blk.colors[i].r = static_cast<float>(r) / 255.0f;
+      blk.colors[i].g = static_cast<float>(g) / 255.0f;
+      blk.colors[i].b = static_cast<float>(b_c) / 255.0f;
+      blk.colors[i].a = static_cast<float>(a) / 255.0f;
+
+      blk.triangles[i] = static_cast<int32_t>(i);
+    }
+    msg.blocks.push_back(std::move(blk));
+  }
+
+  return msg;
+}
+
 visualization_msgs::msg::Marker mesh_to_marker(
     const io::TriangleMesh& mesh,
     const std_msgs::msg::Header& header) {

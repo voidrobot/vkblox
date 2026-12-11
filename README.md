@@ -113,11 +113,12 @@ colcon build --base-paths . --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 | 항목 | 실측치 (`640×480`, `5 cm` 복셀, `1,988` 블록) |
 | :--- | :---: |
-| TSDF Depth 통합 (매 프레임) | Wall `3.88 ms` / GPU `0.99 ms` |
-| Color 통합 (매 프레임) | Wall `1.75 ms` / GPU `0.46 ms` |
-| 2D ESDF 슬라이스 (정적+동적 결합, 매 3프레임) | Wall `4.42 ms` / GPU `2.26 ms` |
-| Marching Cubes 메시 (`55,708` 삼각형, 매 10프레임) | Wall `30.01 ms` / GPU `12.80 ms` |
-| 결합 파이프라인 60초 연속 소크 (`3,342` 프레임) | **`55.69 FPS`**, `VmRSS = 175.49 MiB` (변동 `0.00 MiB`), GPU `36.2 °C` |
+| TSDF Depth 통합 (매 프레임) | Wall `3.59 ms` / GPU `0.98 ms` |
+| Color 통합 (매 프레임) | Wall `1.68 ms` / GPU `0.46 ms` |
+| 2D ESDF 슬라이스 (정적+동적 결합, 매 3프레임) | Wall `4.43 ms` / GPU `2.27 ms` |
+| 증분 Marching Cubes 메시 (dirty 블록, 매 10프레임) | Wall `14.64 ms` / GPU `5.19 ms` |
+| 결합 파이프라인 실효 처리량 | **`15.38 ms` (`65.02 FPS`)** |
+| 60초 연속 소크 (`3,342` 프레임, 풀 메시 기준) | `55.69 FPS`, `VmRSS = 175.49 MiB` (변동 `0.00 MiB`), GPU `36.2 °C` |
 
 상세 단계별 리포트는 `docs/` 디렉터리(`phase0_vulkan_report.md` ~ `phase6_v0_1_0_release_report.md`, `byow_npu_guide.md`)를 참조한다.
 

@@ -149,6 +149,8 @@ int main(int argc, char** argv) {
       dyn_layer.integrate_dynamic_occupancy(mapper, true);
     }
 
+    // Clear warmup dirty flags so measurement reflects steady-state incremental dirty blocks.
+    (void)mapper.consume_mesh_dirty_slots();
     const uint32_t steady_blocks = mapper.active_block_count();
     std::cout << "Steady-state active blocks: " << steady_blocks << " (6m x 6m x 3m room @ 5cm)\n";
 
@@ -201,7 +203,9 @@ int main(int argc, char** argv) {
 
       if ((f + 1) % 10 == 0) {
         const auto tm0 = std::chrono::steady_clock::now();
-        const auto mst = mesh_ext.extract_mesh(mapper, mesh);
+        const auto dirty = mapper.consume_mesh_dirty_slots();
+        std::vector<qublox::gpu::MeshBlockData> dirty_blocks;
+        const auto mst = mesh_ext.extract_blocks_incremental(mapper, dirty, dirty_blocks);
         const auto tm1 = std::chrono::steady_clock::now();
         mesh_wall_ms.push_back(std::chrono::duration<double, std::milli>(tm1 - tm0).count());
         mesh_gpu_ms.push_back(mst.total_gpu_ms);

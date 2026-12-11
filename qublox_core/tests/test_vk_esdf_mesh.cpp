@@ -132,6 +132,23 @@ void test_gpu_vs_cpu_esdf_plane(const qublox::vk::VulkanContext& ctx) {
             << ", gpu_ms=" << mstats.total_gpu_ms
             << ", max_z_dev=" << max_z_dev << "m)\n";
   expect_true(max_z_dev < 0.005f, "Plane surface vertices within 5mm of z=2.0m");
+
+  // Verify incremental dirty-block mesh extraction matches full extraction triangle count exactly!
+  const auto dirty_slots = mapper.consume_mesh_dirty_slots();
+  expect_true(!dirty_slots.empty(), "Dirty slots tracked after integrate_depth");
+  std::vector<qublox::gpu::MeshBlockData> inc_blocks;
+  const auto inc_stats = mesh_ext.extract_blocks_incremental(mapper, dirty_slots, inc_blocks);
+  expect_true(inc_stats.total_triangles == mstats.total_triangles,
+              "Incremental mesh stats triangle count matches full extract_mesh");
+  size_t inc_tri_sum = 0;
+  for (const auto& b : inc_blocks) {
+    inc_tri_sum += b.mesh.num_triangles();
+  }
+  expect_true(inc_tri_sum == mstats.total_triangles,
+              "Incremental dirty-block mesh total triangles matches full extract_mesh");
+  expect_true(mapper.consume_mesh_dirty_slots().empty(), "Dirty slots cleared after consume");
+  std::cout << "[PASS] test_gpu_marching_cubes_incremental (dirty_blocks=" << dirty_slots.size()
+            << ", inc_tris=" << inc_tri_sum << ")\n";
 }
 
 void test_gpu_esdf_and_mesh_3dmatch(const qublox::vk::VulkanContext& ctx) {

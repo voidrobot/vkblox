@@ -93,6 +93,9 @@ class VulkanTsdfMapper {
   uint32_t last_visible_count() const { return last_visible_count_; }
   std::vector<uint32_t> collect_active_slots(Index3D* min_block_out = nullptr,
                                              Index3D* max_block_out = nullptr) const;
+  // Returns pool slots whose TSDF was updated since the last call (upstream BlocksToUpdateTracker).
+  std::vector<uint32_t> consume_mesh_dirty_slots();
+  Index3D block_index_for_slot(uint32_t slot) const;
 
  private:
   void upload_frame_params(
@@ -105,6 +108,7 @@ class VulkanTsdfMapper {
   VulkanTsdfMapperConfig config_;
   uint32_t frame_id_ = 0u;
   uint32_t last_visible_count_ = 0u;
+  std::vector<uint8_t> mesh_dirty_flags_;
 
   // Compute pipelines
   vk::ComputePipeline pipe_prefix_block_{};

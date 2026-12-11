@@ -3,27 +3,32 @@
 #include <OgreSceneManager.h>
 #include <pluginlib/class_list_macros.hpp>
 
+#include <algorithm>
+
 namespace qublox::rviz {
 
 QubloxMeshDisplay::~QubloxMeshDisplay() {
-  if (mesh_object_ != nullptr && scene_manager_ != nullptr) {
-    scene_manager_->destroyManualObject(mesh_object_);
-    mesh_object_ = nullptr;
+  clear_all_blocks();
+}
+
+void QubloxMeshDisplay::clear_all_blocks() {
+  if (scene_manager_ != nullptr) {
+    for (auto& kv : block_objects_) {
+      if (kv.second != nullptr) {
+        scene_manager_->destroyManualObject(kv.second);
+      }
+    }
   }
+  block_objects_.clear();
 }
 
 void QubloxMeshDisplay::onInitialize() {
   MFDClass::onInitialize();
-  mesh_object_ = scene_manager_->createManualObject();
-  mesh_object_->setDynamic(true);
-  scene_node_->attachObject(mesh_object_);
 }
 
 void QubloxMeshDisplay::reset() {
   MFDClass::reset();
-  if (mesh_object_ != nullptr) {
-    mesh_object_->clear();
-  }
+  clear_all_blocks();
 }
 
 void QubloxMeshDisplay::processMessage(qublox_msgs::msg::Mesh::ConstSharedPtr msg) {
@@ -37,29 +42,58 @@ void QubloxMeshDisplay::processMessage(qublox_msgs::msg::Mesh::ConstSharedPtr ms
   scene_node_->setPosition(position);
   scene_node_->setOrientation(orientation);
 
-  if (mesh_object_ == nullptr) return;
-  mesh_object_->clear();
-  mesh_object_->begin("BaseWhiteNoLighting", Ogre::RenderOperation::OT_TRIANGLE_LIST);
+  if (msg->clear) {
+    clear_all_blocks();
+  }
 
-  for (const auto& block : msg->blocks) {
+  const size_t nblocks = std::min(msg->block_indices.size(), msg->blocks.size());
+  for (size_t bi = 0; bi < nblocks; ++bi) {
+    const auto& bidx = msg->block_indices[bi];
+    const auto& block = msg->blocks[bi];
+    const BlockKey key{bidx.x, bidx.y, bidx.z};
+
+    if (block.triangles.empty() || block.vertices.empty()) {
+      auto it = block_objects_.find(key);
+      if (it != block_objects_.end()) {
+        if (it->second != nullptr) {
+          scene_manager_->destroyManualObject(it->second);
+        }
+        block_objects_.erase(it);
+      }
+      continue;
+    }
+
+    Ogre::ManualObject* obj = nullptr;
+    auto it = block_objects_.find(key);
+    if (it != block_objects_.end()) {
+      obj = it->second;
+      obj->clear();
+    } else {
+      obj = scene_manager_->createManualObject();
+      obj->setDynamic(true);
+      scene_node_->attachObject(obj);
+      block_objects_.emplace(key, obj);
+    }
+
+    obj->begin("BaseWhiteNoLighting", Ogre::RenderOperation::OT_TRIANGLE_LIST);
     const size_t nverts = block.vertices.size();
     const bool has_normals = (block.normals.size() == nverts);
     const bool has_colors = (block.colors.size() == nverts);
     for (int32_t idx : block.triangles) {
       if (idx < 0 || static_cast<size_t>(idx) >= nverts) continue;
       const auto& v = block.vertices[static_cast<size_t>(idx)];
-      mesh_object_->position(v.x, v.y, v.z);
+      obj->position(v.x, v.y, v.z);
       if (has_normals) {
         const auto& n = block.normals[static_cast<size_t>(idx)];
-        mesh_object_->normal(n.x, n.y, n.z);
+        obj->normal(n.x, n.y, n.z);
       }
       if (has_colors) {
         const auto& c = block.colors[static_cast<size_t>(idx)];
-        mesh_object_->colour(c.r, c.g, c.b, c.a);
+        obj->colour(c.r, c.g, c.b, c.a);
       }
     }
+    obj->end();
   }
-  mesh_object_->end();
 }
 
 }  // namespace qublox::rviz

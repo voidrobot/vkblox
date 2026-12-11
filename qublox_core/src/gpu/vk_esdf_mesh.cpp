@@ -431,6 +431,105 @@ MeshStats VulkanMeshExtractor::extract_mesh(
   return stats;
 }
 
+MeshStats VulkanMeshExtractor::extract_blocks_incremental(
+    const VulkanTsdfMapper& mapper,
+    const std::vector<uint32_t>& target_slots,
+    std::vector<MeshBlockData>& out_blocks,
+    float min_weight) {
+  out_blocks.clear();
+  MeshStats stats{};
+  if (target_slots.empty()) {
+    return stats;
+  }
+  if (target_slots.size() > max_blocks_) {
+    throw std::runtime_error("Target slot count exceeds VulkanMeshExtractor max_blocks.");
+  }
+
+  stats.active_blocks = static_cast<uint32_t>(target_slots.size());
+  std::memcpy(
+      buf_active_slots_.mapped, target_slots.data(), target_slots.size() * sizeof(uint32_t));
+
+  struct CountPush {
+    uint32_t hash_mask;
+    uint32_t max_blocks;
+    float min_weight;
+    float voxel_size;
+  } count_pc{
+      mapper.config().hash_capacity - 1u,
+      mapper.config().max_blocks,
+      min_weight,
+      mapper.config().voxel_size_m,
+  };
+
+  stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
+      pipe_mc_count_,
+      {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
+       &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &buf_mc_tables_,
+       &buf_tri_counts_},
+      &count_pc,
+      sizeof(count_pc),
+      stats.active_blocks));
+
+  const uint32_t total_tris =
+      mapper.gpu_exclusive_prefix_sum(buf_tri_counts_, buf_tri_offsets_, stats.active_blocks);
+  stats.total_triangles = std::min(total_tris, max_triangles_);
+
+  const auto* counts = static_cast<const uint32_t*>(buf_tri_counts_.mapped);
+  const auto* offsets = static_cast<const uint32_t*>(buf_tri_offsets_.mapped);
+
+  if (stats.total_triangles > 0u) {
+    struct EmitPush {
+      uint32_t hash_mask;
+      uint32_t max_blocks;
+      float min_weight;
+      float voxel_size;
+      uint32_t max_triangles;
+    } emit_pc{
+        count_pc.hash_mask,
+        count_pc.max_blocks,
+        count_pc.min_weight,
+        count_pc.voxel_size,
+        max_triangles_,
+    };
+
+    stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
+        pipe_mc_emit_,
+        {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
+         &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &mapper.color_pool_buffer(),
+         &buf_mc_tables_, &buf_tri_offsets_, &buf_out_vertices_},
+        &emit_pc,
+        sizeof(emit_pc),
+        stats.active_blocks));
+  }
+
+  const auto* vgpu = static_cast<const MeshVertexGpu*>(buf_out_vertices_.mapped);
+  out_blocks.resize(stats.active_blocks);
+  for (uint32_t bi = 0u; bi < stats.active_blocks; ++bi) {
+    auto& blk = out_blocks[bi];
+    blk.block_index = mapper.block_index_for_slot(target_slots[bi]);
+    const uint32_t tri_off = offsets[bi];
+    const uint32_t tri_cnt = (tri_off < max_triangles_)
+                                 ? std::min(counts[bi], max_triangles_ - tri_off)
+                                 : 0u;
+    if (tri_cnt == 0u) {
+      continue;
+    }
+    const size_t nverts = static_cast<size_t>(tri_cnt) * 3u;
+    const size_t v_start = static_cast<size_t>(tri_off) * 3u;
+    blk.mesh.vertices.resize(nverts);
+    blk.mesh.normals.resize(nverts);
+    blk.mesh.rgba_colors.resize(nverts);
+    for (size_t i = 0; i < nverts; ++i) {
+      const auto& v = vgpu[v_start + i];
+      blk.mesh.vertices[i] = {v.px, v.py, v.pz};
+      blk.mesh.normals[i] = {v.nx, v.ny, v.nz};
+      blk.mesh.rgba_colors[i] = v.rgba_packed;
+    }
+  }
+
+  return stats;
+}
+
 // ---------------- VulkanImagePreprocessor ----------------
 
 VulkanImagePreprocessor::VulkanImagePreprocessor(
