@@ -1,6 +1,6 @@
 # qublox
 
-Qualcomm Dragonwing QCS8275(Arduino VENTUNO Q) 및 Vulkan Compute 지원 GPU 환경을 위한 실시간 3D TSDF/ESDF 복원 코어 라이브러리이다.
+Qualcomm Dragonwing QCS8275(Arduino VENTUNO Q) 및 Vulkan Compute 지원 GPU 환경을 위한 실시간 3D TSDF/ESDF 복원 코어(`qublox_core`)와 ROS 2 연동 패키지(`ros2/`) 모노레포이다.
 
 > [!NOTE]
 > 본 프로젝트는 NVIDIA `nvblox`의 로보틱스 3D 매핑 아키텍처를 Vulkan Compute 기반으로 이식·재구현하는 커뮤니티 오픈소스 프로젝트이며, NVIDIA, Qualcomm 및 Arduino의 공식 프로젝트가 아니다.
@@ -15,17 +15,17 @@ NVIDIA의 [nvblox](https://github.com/nvidia-isaac/nvblox)는 로봇 내비게�
 
 ---
 
-## 2. 저장소 경계
+## 2. 저장소 구조 및 모듈 경계
 
-`qublox`는 미들웨어와 추론 런타임에 종속되지 않는 **순수 코어 라이브러리**로 범위를 엄격히 한정한다.
+`qublox`는 **순수 C++20 / Vulkan Compute 코어(`qublox_core/`)**와 **ROS 2 래퍼 패키지(`ros2/`)**를 계층 분리한 모노레포로 구성한다. `qublox_core/`는 ROS 2 및 NPU 추론 런타임에 의존하지 않는 순수 CMake 패키지로 유지하며, `<build_type>cmake</build_type>` 최소 `package.xml`을 통해 단독 CMake 빌드와 `colcon` 빌드를 모두 지원한다.
 
-| 구분 | 포함 여부 | 설명 |
+| 구분 | 위치 / 포함 여부 | 설명 |
 | :--- | :---: | :--- |
-| 3D 맵 레이어 (`TSDF`, `ESDF`, `Color`, `Occupancy`, `Freespace`, `Mesh`) | 포함 | $8 \times 8 \times 8$ 희소 `VoxelBlock` 기반 볼류메트릭 맵 관리 |
-| Vulkan Compute 연산 백엔드 | 포함 | 블록 해시맵, 프러스텀 할당, TSDF/Color 통합, 병렬 ESDF, Marching Cubes |
-| CPU 레퍼런스 백엔드 | 포함 | 수치 정합성 검증용 결정론적 골든 오라클 |
-| 외부 마스크 및 센서 입력 C++ API | 포함 | Depth/Color 이미지, 3D LiDAR 포인트클라우드, Pose, 2D Segmentation Mask 버퍼 입력 |
-| ROS 2 노드, Nav2 플러그인, RViz 플러그인 | 제외 | 상위 워크스페이스 별도 패키지(`qublox_ros`, `qublox_nav2` 등)로 분리 |
+| 3D 맵 레이어 (`TSDF`, `ESDF`, `Color`, `Occupancy`, `Freespace`, `Mesh`) | `qublox_core/` | $8 \times 8 \times 8$ 희소 `VoxelBlock` 기반 볼류메트릭 맵 관리 |
+| Vulkan Compute 연산 백엔드 | `qublox_core/` | 블록 해시맵, 프러스텀 할당, TSDF/Color 통합, 병렬 ESDF, Marching Cubes |
+| CPU 레퍼런스 백엔드 | `qublox_core/` | 수치 정합성 검증용 결정론적 골든 오라클 |
+| 외부 마스크 및 센서 입력 C++ API | `qublox_core/` | Depth/Color 이미지, 3D LiDAR 포인트클라우드, Pose, 2D Segmentation Mask 버퍼 입력 |
+| ROS 2 래퍼 (`qublox_msgs`, `qublox_ros_common`, `qublox_ros`, `qublox_nav2`, `qublox_rviz_plugin`, `qublox_examples`) | `ros2/` | `find_package(qublox_core REQUIRED)`로 코어를 소비하는 ROS 2 / Nav2 / RViz2 연동 계층 |
 | NPU 추론 런타임(QNN/ONNX) 및 사전학습 가중치 | 제외 | 외부 추론 노드가 생성한 2D 마스크 버퍼만 입력받는 BYOW(Bring Your Own Weights) 계약 적용 |
 
 ---
@@ -90,9 +90,3 @@ flowchart LR
 - **저작권 및 고지 준수**:
   1. `nvblox` 파생 코드가 포함되는 경우 원본 `LICENSE.md`, NVIDIA 및 ETH Zurich 저작권 헤더를 보존하고 변경 내역을 명시한다.
   2. 사전학습 DNN 가중치 바이너리(`.onnx`, `.dlc`, `.bin` 등)는 본 저장소에 포함하지 않는다.
-
----
-
-## 6. 로드맵
-
-단계별 마일스톤, 기술 리스크 및 완료 게이트는 [ROADMAP.md](ROADMAP.md)를 참조한다.
