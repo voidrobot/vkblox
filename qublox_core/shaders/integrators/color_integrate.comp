@@ -1,0 +1,128 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ColorBuffer {
+  uint color_rgba[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer DepthBuffer {
+  float depth_data[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer MaskBuffer {
+  uint mask_packed[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer VisibleSlotsBuffer {
+  uint visible_slots[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer TsdfPoolBuffer {
+  vec2 tsdf_voxels[];
+};
+
+layout(std430, set = 0, binding = 6) buffer ColorPoolBuffer {
+  // x = rgba_packed (uint32), y = floatBitsToUint(weight)
+  uvec2 color_voxels[];
+};
+
+layout(std430, set = 0, binding = 7) readonly buffer FrameParamsBuffer {
+  vec4 t_l_c_row0;
+  vec4 t_l_c_row1;
+  vec4 t_l_c_row2;
+  vec4 t_c_l_row0;
+  vec4 t_c_l_row1;
+  vec4 t_c_l_row2;
+  vec4 intrinsics;
+  uvec4 img_info;
+  vec4 integ_params;
+  vec4 integ_params2;  // x = max_weight, z = color_alpha
+  uvec4 map_params;
+} fp;
+
+vec3 transform_c_l(vec3 p_l) {
+  return vec3(
+      dot(fp.t_c_l_row0.xyz, p_l) + fp.t_c_l_row0.w,
+      dot(fp.t_c_l_row1.xyz, p_l) + fp.t_c_l_row1.w,
+      dot(fp.t_c_l_row2.xyz, p_l) + fp.t_c_l_row2.w);
+}
+
+bool is_masked(uint pixel_idx) {
+  if (fp.map_params.w == 0u) {
+    return false;
+  }
+  uint word = mask_packed[pixel_idx >> 2u];
+  uint shift = (pixel_idx & 3u) * 8u;
+  return ((word >> shift) & 0xFFu) != 0u;
+}
+
+void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
+  uint global_vox_idx = slot * kVoxelsPerBlock + v_lin;
+  vec2 tv = tsdf_voxels[global_vox_idx];
+  float trunc_dist = fp.integ_params.y;
+  if (tv.y <= 0.0 || abs(tv.x) > trunc_dist) {
+    return;
+  }
+
+  uvec3 vc = voxel_coords_from_linear(v_lin);
+  float voxel_size = fp.integ_params.x;
+  vec3 p_l = (vec3(bidx * 8 + ivec3(vc)) + vec3(0.5)) * voxel_size;
+  vec3 p_c = transform_c_l(p_l);
+  if (p_c.z < fp.integ_params.z || p_c.z > fp.integ_params.w) {
+    return;
+  }
+
+  float inv_z = 1.0 / p_c.z;
+  float uf = fp.intrinsics.x * p_c.x * inv_z + fp.intrinsics.z;
+  float vf = fp.intrinsics.y * p_c.y * inv_z + fp.intrinsics.w;
+  uint width = fp.img_info.x;
+  uint height = fp.img_info.y;
+  if (uf < 0.0 || uf >= float(width) || vf < 0.0 || vf >= float(height)) {
+    return;
+  }
+
+  uint u = uint(uf);
+  uint v = uint(vf);
+  uint pix = v * width + u;
+  if (is_masked(pix)) {
+    return;
+  }
+
+  float d_meas = depth_data[pix];
+  if (d_meas <= 0.0 || abs(d_meas - p_c.z) > trunc_dist) {
+    return;
+  }
+
+  uvec2 cv = color_voxels[global_vox_idx];
+  float w_old = uintBitsToFloat(cv.y);
+  float alpha = clamp(fp.integ_params2.z, 0.0, 1.0);
+  vec4 c_new = unpackUnorm4x8(color_rgba[pix]);
+
+  vec4 c_out;
+  if (w_old <= 0.0) {
+    c_out = vec4(c_new.rgb, 1.0);
+  } else {
+    vec4 c_old = unpackUnorm4x8(cv.x);
+    c_out = vec4(mix(c_old.rgb, c_new.rgb, alpha), 1.0);
+  }
+
+  cv.x = packUnorm4x8(c_out);
+  cv.y = floatBitsToUint(min(w_old + alpha, fp.integ_params2.x));
+  color_voxels[global_vox_idx] = cv;
+}
+
+void main() {
+  uint slot = visible_slots[gl_WorkGroupID.x];
+  ivec3 bidx = block_meta[slot].xyz;
+  uint lid = gl_LocalInvocationID.x;
+  integrate_color_voxel(slot, bidx, lid);
+  integrate_color_voxel(slot, bidx, lid + 256u);
+}

@@ -1,0 +1,51 @@
+#version 450
+
+// Lightweight CUDA NPP replacement: depth clamping + optional integer-factor min-valid downsampling.
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InDepthBuffer {
+  float in_depth[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer OutDepthBuffer {
+  float out_depth[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint in_width;
+  uint in_height;
+  uint out_width;
+  uint out_height;
+  float min_depth_m;
+  float max_depth_m;
+} pc;
+
+void main() {
+  uint ox = gl_GlobalInvocationID.x;
+  uint oy = gl_GlobalInvocationID.y;
+  if (ox >= pc.out_width || oy >= pc.out_height) {
+    return;
+  }
+
+  // Map output pixel box to input pixel range.
+  uint ix0 = (ox * pc.in_width) / pc.out_width;
+  uint iy0 = (oy * pc.in_height) / pc.out_height;
+  uint ix1 = max(ix0 + 1u, ((ox + 1u) * pc.in_width) / pc.out_width);
+  uint iy1 = max(iy0 + 1u, ((oy + 1u) * pc.in_height) / pc.out_height);
+  ix1 = min(ix1, pc.in_width);
+  iy1 = min(iy1, pc.in_height);
+
+  float best = 0.0;
+  for (uint y = iy0; y < iy1; ++y) {
+    for (uint x = ix0; x < ix1; ++x) {
+      float d = in_depth[y * pc.in_width + x];
+      if (d >= pc.min_depth_m && d <= pc.max_depth_m) {
+        if (best <= 0.0 || d < best) {
+          best = d;
+        }
+      }
+    }
+  }
+
+  out_depth[oy * pc.out_width + ox] = best;
+}

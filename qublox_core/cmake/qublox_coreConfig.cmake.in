@@ -1,0 +1,9 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Vulkan REQUIRED)
+find_dependency(PNG REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/qublox_coreTargets.cmake")
+
+check_required_components(qublox_core)

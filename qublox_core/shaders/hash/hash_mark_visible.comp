@@ -1,0 +1,47 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer HashKeysBuffer {
+  uint hash_keys[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer HashValuesBuffer {
+  uint hash_values[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer HashTouchedBuffer {
+  uint hash_touched[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer VisibleFlagsBuffer {
+  uint visible_flags[];
+};
+
+layout(std430, set = 0, binding = 4) buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint hash_capacity;
+  uint frame_id;
+  uint max_blocks;
+} pc;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  if (idx >= pc.hash_capacity) {
+    return;
+  }
+  uint key = hash_keys[idx];
+  if (key < kTombstoneKey && hash_touched[idx] == pc.frame_id) {
+    uint slot = hash_values[idx];
+    if (slot < pc.max_blocks) {
+      visible_flags[slot] = 1u;
+      block_meta[slot].w = int(pc.frame_id);
+    }
+  }
+}

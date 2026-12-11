@@ -1,0 +1,90 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer HashKeysBuffer {
+  uint hash_keys[];
+};
+
+layout(std430, set = 0, binding = 1) buffer HashValuesBuffer {
+  uint hash_values[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 3) buffer AllocStateBuffer {
+  uint allocated_blocks;
+  uint overflow_count;
+  uint free_count;
+  uint evicted_count;
+} alloc_state;
+
+layout(std430, set = 0, binding = 4) writeonly buffer FreeSlotsBuffer {
+  uint free_slots[];
+};
+
+layout(std430, set = 0, binding = 5) writeonly buffer TsdfPoolBuffer {
+  vec2 tsdf_voxels[];
+};
+
+layout(std430, set = 0, binding = 6) writeonly buffer ColorPoolBuffer {
+  uvec2 color_voxels[];
+};
+
+layout(push_constant) uniform PushConstants {
+  vec4 center_and_radius_sq;  // xyz = robot pos (m), w = decay_radius_m^2 (<=0 disables radial)
+  uint hash_capacity;
+  uint current_frame;
+  uint max_age_frames;        // 0 disables age eviction
+  float block_size_m;
+} pc;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  if (idx >= pc.hash_capacity) {
+    return;
+  }
+  uint key = hash_keys[idx];
+  if (key >= kTombstoneKey) {
+    return;
+  }
+  uint slot = hash_values[idx];
+  if (slot == kInvalidSlot) {
+    return;
+  }
+
+  ivec4 meta = block_meta[slot];
+  bool evict = false;
+
+  if (pc.max_age_frames > 0u && pc.current_frame > uint(meta.w) &&
+      (pc.current_frame - uint(meta.w)) > pc.max_age_frames) {
+    evict = true;
+  }
+
+  if (!evict && pc.center_and_radius_sq.w > 0.0) {
+    vec3 bcenter = (vec3(meta.xyz) + vec3(0.5)) * pc.block_size_m;
+    vec3 diff = bcenter - pc.center_and_radius_sq.xyz;
+    if (dot(diff, diff) > pc.center_and_radius_sq.w) {
+      evict = true;
+    }
+  }
+
+  if (evict) {
+    // Clear voxel block so recycled slot starts clean.
+    uint base = slot * kVoxelsPerBlock;
+    for (uint i = 0u; i < kVoxelsPerBlock; ++i) {
+      tsdf_voxels[base + i] = vec2(0.0, 0.0);
+      color_voxels[base + i] = uvec2(0u, 0u);
+    }
+    hash_keys[idx] = kTombstoneKey;
+    hash_values[idx] = kInvalidSlot;
+    uint fidx = atomicAdd(alloc_state.free_count, 1u);
+    free_slots[fidx] = slot;
+    atomicAdd(alloc_state.evicted_count, 1u);
+  }
+}

@@ -1,0 +1,54 @@
+#version 450
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer HashTableBuffer {
+  uint slots[];
+} table_buf;
+
+layout(std430, set = 0, binding = 1) buffer StatsBuffer {
+  uint completed_ops;
+  uint retry_count;
+} stats_buf;
+
+layout(push_constant) uniform PushConstants {
+  uint num_threads;
+  uint bucket_mask;  // Power-of-two minus 1.
+  uint iterations;
+} pc;
+
+uint hash_u32(uint x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+void main() {
+  uint tid = gl_GlobalInvocationID.x;
+  if (tid >= pc.num_threads) {
+    return;
+  }
+
+  uint local_retries = 0u;
+  for (uint iter = 0u; iter < pc.iterations; ++iter) {
+    uint bucket = hash_u32(tid ^ (iter * 0x9e3779b9u)) & pc.bucket_mask;
+    uint expected = table_buf.slots[bucket];
+    // Perform CAS increment loop (mirrors lock-free GPU hash table slot claim/update).
+    while (true) {
+      uint prev = atomicCompSwap(table_buf.slots[bucket], expected, expected + 1u);
+      if (prev == expected) {
+        break;
+      }
+      expected = prev;
+      local_retries += 1u;
+    }
+  }
+
+  atomicAdd(stats_buf.completed_ops, pc.iterations);
+  if (local_retries > 0u) {
+    atomicAdd(stats_buf.retry_count, local_retries);
+  }
+}

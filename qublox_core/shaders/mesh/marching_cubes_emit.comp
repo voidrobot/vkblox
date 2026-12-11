@@ -1,0 +1,165 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Pass 2 of GPU Marching Cubes: emits compacted vertices (pos, normal, rgba8) per triangle.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer HashKeysBuffer {
+  uint hash_keys[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer HashValuesBuffer {
+  uint hash_values[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer TsdfPoolBuffer {
+  vec2 tsdf_voxels[];
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer ColorPoolBuffer {
+  uvec2 color_voxels[];
+};
+
+layout(std430, set = 0, binding = 6) readonly buffer McTablesBuffer {
+  int mc_tables[];
+};
+
+layout(std430, set = 0, binding = 7) readonly buffer BlockTriOffsetsBuffer {
+  uint block_tri_offsets[];
+};
+
+struct MeshVertexGpu {
+  vec4 pos_pad;      // xyz = world position (m), w = 0
+  vec4 normal_rgba;  // xyz = unit normal, w = uintBitsToFloat(rgba_packed)
+};
+
+layout(std430, set = 0, binding = 8) writeonly buffer OutVerticesBuffer {
+  MeshVertexGpu out_vertices[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint hash_mask;
+  uint max_blocks;
+  float min_weight;
+  float voxel_size;
+  uint max_triangles;
+} pc;
+
+const ivec3 kCornerOffsets[8] = ivec3[8](
+    ivec3(0, 0, 0), ivec3(1, 0, 0), ivec3(1, 1, 0), ivec3(0, 1, 0),
+    ivec3(0, 0, 1), ivec3(1, 0, 1), ivec3(1, 1, 1), ivec3(0, 1, 1));
+
+const ivec2 kEdgePairs[12] = ivec2[12](
+    ivec2(0, 1), ivec2(1, 2), ivec2(2, 3), ivec2(3, 0),
+    ivec2(4, 5), ivec2(5, 6), ivec2(6, 7), ivec2(7, 4),
+    ivec2(0, 4), ivec2(1, 5), ivec2(2, 6), ivec2(3, 7));
+
+shared uint s_neighbor_slots[8];
+shared uint s_local_tri;
+
+uint lookup_block_slot(ivec3 bidx) {
+  uint key = pack_block_key(bidx);
+  if (key == kEmptyKey) return kInvalidSlot;
+  uint idx = hash_u32(key) & pc.hash_mask;
+  for (uint probe = 0u; probe < 128u; ++probe) {
+    uint cur = hash_keys[idx];
+    if (cur == key) return hash_values[idx];
+    if (cur == kEmptyKey) return kInvalidSlot;
+    idx = (idx + 1u) & pc.hash_mask;
+  }
+  return kInvalidSlot;
+}
+
+void emit_voxel_tris(uint slot, ivec3 bidx, uint v_lin, uint block_base_tri) {
+  ivec3 base_v = ivec3(voxel_coords_from_linear(v_lin));
+  float sdf[8];
+  vec3 pos[8];
+  uint cube_index = 0u;
+
+  for (uint c = 0u; c < 8u; ++c) {
+    ivec3 cv = base_v + kCornerOffsets[c];
+    ivec3 nb_off = ivec3(cv.x >= 8 ? 1 : 0, cv.y >= 8 ? 1 : 0, cv.z >= 8 ? 1 : 0);
+    ivec3 lv = cv - nb_off * 8;
+    uint nb_idx = uint((nb_off.x << 2) | (nb_off.y << 1) | nb_off.z);
+    uint nslot = s_neighbor_slots[nb_idx];
+    if (nslot == kInvalidSlot || nslot >= pc.max_blocks) {
+      return;
+    }
+    vec2 tv = tsdf_voxels[nslot * kVoxelsPerBlock + linear_voxel_index(uint(lv.x), uint(lv.y), uint(lv.z))];
+    if (tv.y < pc.min_weight) {
+      return;
+    }
+    sdf[c] = tv.x;
+    pos[c] = (vec3(bidx * 8 + cv) + vec3(0.5)) * pc.voxel_size;
+    if (tv.x < 0.0) {
+      cube_index |= (1u << c);
+    }
+  }
+
+  uint ntris = uint(mc_tables[cube_index]);
+  if (ntris == 0u) {
+    return;
+  }
+
+  // Fetch color from the base voxel (fallback light gray if unobserved).
+  uvec2 cvox = color_voxels[slot * kVoxelsPerBlock + v_lin];
+  uint rgba = (uintBitsToFloat(cvox.y) > 0.0) ? cvox.x : 0xFFB4B4B4u;
+
+  uint local_base = atomicAdd(s_local_tri, ntris);
+  uint table_base = 256u + cube_index * 16u;
+
+  for (uint t = 0u; t < ntris; ++t) {
+    uint out_tri = block_base_tri + local_base + t;
+    if (out_tri >= pc.max_triangles) {
+      return;
+    }
+    vec3 tri_p[3];
+    for (uint k = 0u; k < 3u; ++k) {
+      int edge = mc_tables[table_base + t * 3u + k];
+      ivec2 ep = kEdgePairs[edge];
+      float d1 = sdf[ep.x];
+      float d2 = sdf[ep.y];
+      float denom = d1 - d2;
+      float alpha = (abs(denom) >= 1e-4) ? clamp(d1 / denom, 0.0, 1.0) : 0.5;
+      tri_p[k] = mix(pos[ep.x], pos[ep.y], alpha);
+    }
+
+    vec3 n = cross(tri_p[1] - tri_p[0], tri_p[2] - tri_p[0]);
+    float nlen = length(n);
+    n = (nlen > 1e-7) ? (n / nlen) : vec3(0.0, 0.0, 1.0);
+
+    for (uint k = 0u; k < 3u; ++k) {
+      out_vertices[out_tri * 3u + k].pos_pad = vec4(tri_p[k], 0.0);
+      out_vertices[out_tri * 3u + k].normal_rgba = vec4(n, uintBitsToFloat(rgba));
+    }
+  }
+}
+
+void main() {
+  uint lid = gl_LocalInvocationID.x;
+  uint slot = active_slots[gl_WorkGroupID.x];
+  ivec3 bidx = block_meta[slot].xyz;
+
+  if (lid == 0u) {
+    s_local_tri = 0u;
+  }
+  if (lid < 8u) {
+    ivec3 nb_off = ivec3((lid >> 2u) & 1u, (lid >> 1u) & 1u, lid & 1u);
+    s_neighbor_slots[lid] = (lid == 0u) ? slot : lookup_block_slot(bidx + nb_off);
+  }
+  barrier();
+
+  uint block_base_tri = block_tri_offsets[gl_WorkGroupID.x];
+  emit_voxel_tris(slot, bidx, lid, block_base_tri);
+  emit_voxel_tris(slot, bidx, lid + 256u, block_base_tri);
+}

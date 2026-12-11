@@ -1,0 +1,76 @@
+#version 450
+
+// Lightweight CUDA NPP replacement: 2D binary mask dilation (mode=0) or erosion (mode=1).
+// Operates on 32-bit packed uint32_t words (4 pixels/word, Adreno VK_KHR_8bit_storage=NO safe).
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InMaskBuffer {
+  uint in_mask_packed[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer OutMaskBuffer {
+  uint out_mask_packed[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint width;
+  uint height;
+  int radius;
+  uint mode;  // 0 = dilate, 1 = erode
+} pc;
+
+uint read_mask(int x, int y) {
+  if (x < 0 || y < 0 || x >= int(pc.width) || y >= int(pc.height)) {
+    return (pc.mode == 0u) ? 0u : 1u;
+  }
+  uint pidx = uint(y) * pc.width + uint(x);
+  uint w = in_mask_packed[pidx >> 2u];
+  return ((w >> ((pidx & 3u) * 8u)) & 0xFFu) != 0u ? 1u : 0u;
+}
+
+uint eval_pixel(uint pidx) {
+  uint total = pc.width * pc.height;
+  if (pidx >= total) {
+    return 0u;
+  }
+  int x = int(pidx % pc.width);
+  int y = int(pidx / pc.width);
+
+  if (pc.mode == 0u) {
+    // Dilate: 1 if any neighbor in [-r, +r]^2 is non-zero.
+    for (int dy = -pc.radius; dy <= pc.radius; ++dy) {
+      for (int dx = -pc.radius; dx <= pc.radius; ++dx) {
+        if (read_mask(x + dx, y + dy) != 0u) {
+          return 1u;
+        }
+      }
+    }
+    return 0u;
+  } else {
+    // Erode: 1 only if all neighbors in [-r, +r]^2 are non-zero.
+    for (int dy = -pc.radius; dy <= pc.radius; ++dy) {
+      for (int dx = -pc.radius; dx <= pc.radius; ++dx) {
+        if (read_mask(x + dx, y + dy) == 0u) {
+          return 0u;
+        }
+      }
+    }
+    return 1u;
+  }
+}
+
+void main() {
+  uint word_idx = gl_GlobalInvocationID.x;
+  uint total_words = (pc.width * pc.height + 3u) >> 2u;
+  if (word_idx >= total_words) {
+    return;
+  }
+
+  uint base_pix = word_idx << 2u;
+  uint out_word = 0u;
+  for (uint b = 0u; b < 4u; ++b) {
+    uint v = eval_pixel(base_pix + b);
+    out_word |= (v << (b * 8u));
+  }
+  out_mask_packed[word_idx] = out_word;
+}

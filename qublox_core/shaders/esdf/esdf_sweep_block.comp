@@ -1,0 +1,104 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox sweepBlockBandKernel equivalent:
+// 1 workgroup per block (8x8 = 64 threads), loads 8x8x8 into shared memory (8 KiB),
+// sweeps X (fwd/bwd) -> barrier -> Y (fwd/bwd) -> barrier -> Z (fwd/bwd) -> store.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) buffer EsdfPoolBuffer {
+  ivec4 esdf_voxels[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint max_dist_sq_vox;
+} pc;
+
+const uint kDistMask     = 0x00FFFFFFu;
+const uint kFlagMask     = 0xFF000000u;
+const uint kFlagObserved = 1u << 24u;
+const uint kFlagSite     = 1u << 25u;
+
+shared ivec4 s_vox[8][8][8];
+
+void sweep_axis(uint axis, uint c0, uint c1) {
+  for (int pass = 0; pass < 2; ++pass) {
+    bool has_site = false;
+    ivec3 last_site = ivec3(0);
+
+    for (int step = 0; step < 8; ++step) {
+      int k = (pass == 0) ? step : (7 - step);
+      ivec3 idx = (axis == 0u) ? ivec3(k, int(c0), int(c1))
+                : (axis == 1u) ? ivec3(int(c0), k, int(c1))
+                               : ivec3(int(c0), int(c1), k);
+
+      ivec4 v = s_vox[idx.x][idx.y][idx.z];
+      uint raw_w = uint(v.w);
+      uint flags = raw_w & kFlagMask;
+      uint cur_dist_sq = raw_w & kDistMask;
+
+      if ((flags & kFlagSite) != 0u) {
+        has_site = true;
+        last_site = idx;
+      } else {
+        // Check if current voxel's existing parent is better or initializes last_site.
+        if (cur_dist_sq < pc.max_dist_sq_vox) {
+          ivec3 cur_site = idx + v.xyz;
+          if (!has_site) {
+            has_site = true;
+            last_site = cur_site;
+          } else {
+            ivec3 pot_dir = last_site - idx;
+            uint pot_sq = uint(dot(pot_dir, pot_dir));
+            if (pot_sq < cur_dist_sq) {
+              v.xyz = pot_dir;
+              v.w = int((pot_sq & kDistMask) | flags);
+              s_vox[idx.x][idx.y][idx.z] = v;
+            } else {
+              last_site = cur_site;
+            }
+          }
+        } else if (has_site) {
+          ivec3 pot_dir = last_site - idx;
+          uint pot_sq = uint(dot(pot_dir, pot_dir));
+          if (pot_sq < cur_dist_sq) {
+            v.xyz = pot_dir;
+            v.w = int((pot_sq & kDistMask) | flags);
+            s_vox[idx.x][idx.y][idx.z] = v;
+          }
+        }
+      }
+    }
+  }
+}
+
+void main() {
+  uint slot = active_slots[gl_WorkGroupID.x];
+  uint base = slot * kVoxelsPerBlock;
+  uint a = gl_LocalInvocationID.x;
+  uint b = gl_LocalInvocationID.y;
+
+  // Load 8x8x8 block into shared memory.
+  for (uint z = 0u; z < 8u; ++z) {
+    s_vox[a][b][z] = esdf_voxels[base + linear_voxel_index(a, b, z)];
+  }
+  barrier();
+
+  sweep_axis(0u, a, b);
+  barrier();
+  sweep_axis(1u, a, b);
+  barrier();
+  sweep_axis(2u, a, b);
+  barrier();
+
+  // Store back to global memory.
+  for (uint z = 0u; z < 8u; ++z) {
+    esdf_voxels[base + linear_voxel_index(a, b, z)] = s_vox[a][b][z];
+  }
+}

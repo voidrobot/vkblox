@@ -1,0 +1,119 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox updateNeighborBandsKernel equivalent:
+// Dispatched once per face direction (axis in 0..2, dir in {-1, +1}) to avoid write races.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer HashKeysBuffer {
+  uint hash_keys[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer HashValuesBuffer {
+  uint hash_values[];
+};
+
+layout(std430, set = 0, binding = 4) buffer EsdfPoolBuffer {
+  ivec4 esdf_voxels[];
+};
+
+layout(std430, set = 0, binding = 5) buffer ChangedFlagBuffer {
+  uint any_changed;
+} changed;
+
+layout(push_constant) uniform PushConstants {
+  uint hash_mask;
+  uint max_blocks;
+  uint axis;       // 0=X, 1=Y, 2=Z
+  int dir;         // -1 or +1
+  uint max_dist_sq_vox;
+} pc;
+
+const uint kDistMask = 0x00FFFFFFu;
+const uint kFlagMask = 0xFF000000u;
+
+uint lookup_block_slot(ivec3 bidx) {
+  uint key = pack_block_key(bidx);
+  if (key == kEmptyKey) {
+    return kInvalidSlot;
+  }
+  uint idx = hash_u32(key) & pc.hash_mask;
+  for (uint probe = 0u; probe < 128u; ++probe) {
+    uint cur = hash_keys[idx];
+    if (cur == key) {
+      return hash_values[idx];
+    }
+    if (cur == kEmptyKey) {
+      return kInvalidSlot;
+    }
+    idx = (idx + 1u) & pc.hash_mask;
+  }
+  return kInvalidSlot;
+}
+
+void main() {
+  uint src_slot = active_slots[gl_WorkGroupID.x];
+  ivec3 src_bidx = block_meta[src_slot].xyz;
+
+  ivec3 offset = ivec3(0);
+  if (pc.axis == 0u) offset.x = pc.dir;
+  else if (pc.axis == 1u) offset.y = pc.dir;
+  else offset.z = pc.dir;
+
+  uint dst_slot = lookup_block_slot(src_bidx + offset);
+  if (dst_slot == kInvalidSlot || dst_slot >= pc.max_blocks) {
+    return;
+  }
+
+  uint c0 = gl_LocalInvocationID.x;
+  uint c1 = gl_LocalInvocationID.y;
+  uint src_edge = (pc.dir > 0) ? 7u : 0u;
+  uint dst_edge = (pc.dir > 0) ? 0u : 7u;
+
+  uvec3 src_v = (pc.axis == 0u) ? uvec3(src_edge, c0, c1)
+              : (pc.axis == 1u) ? uvec3(c0, src_edge, c1)
+                                : uvec3(c0, c1, src_edge);
+  uvec3 dst_v = (pc.axis == 0u) ? uvec3(dst_edge, c0, c1)
+              : (pc.axis == 1u) ? uvec3(c0, dst_edge, c1)
+                                : uvec3(c0, c1, dst_edge);
+
+  uint src_gidx = src_slot * kVoxelsPerBlock + linear_voxel_index(src_v.x, src_v.y, src_v.z);
+  ivec4 sv = esdf_voxels[src_gidx];
+  uint src_dist_sq = uint(sv.w) & kDistMask;
+  if (src_dist_sq >= pc.max_dist_sq_vox) {
+    return;
+  }
+
+  // Upstream updateSingleNeighbor (esdf_integrator.cu L705-714):
+  // Adjust parent_direction across the block boundary.
+  ivec3 pot_dir = sv.xyz;
+  if (pc.axis == 0u) pot_dir.x -= pc.dir;
+  else if (pc.axis == 1u) pot_dir.y -= pc.dir;
+  else pot_dir.z -= pc.dir;
+
+  uint pot_sq = uint(dot(pot_dir, pot_dir));
+  if (pot_sq >= pc.max_dist_sq_vox) {
+    return;
+  }
+
+  uint dst_gidx = dst_slot * kVoxelsPerBlock + linear_voxel_index(dst_v.x, dst_v.y, dst_v.z);
+  ivec4 dv = esdf_voxels[dst_gidx];
+  uint dst_raw_w = uint(dv.w);
+  uint dst_dist_sq = dst_raw_w & kDistMask;
+
+  if (pot_sq < dst_dist_sq) {
+    uint dst_flags = dst_raw_w & kFlagMask;
+    esdf_voxels[dst_gidx] = ivec4(pot_dir, int((pot_sq & kDistMask) | dst_flags));
+    atomicExchange(changed.any_changed, 1u);
+  }
+}

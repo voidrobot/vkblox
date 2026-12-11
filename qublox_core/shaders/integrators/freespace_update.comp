@@ -1,0 +1,69 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox freespace_integrator_impl.cuh state machine equivalent.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer TsdfPoolBuffer {
+  vec2 tsdf_voxels[];
+};
+
+layout(std430, set = 0, binding = 2) buffer FreespacePoolBuffer {
+  // x = last_occupied_ms, y = consecutive_occ_ms, z = is_high_confidence_freespace, w = initialized
+  uvec4 freespace_voxels[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint current_time_ms;
+  uint dt_ms;
+  uint min_duration_for_freespace_ms;
+  uint min_consecutive_occ_for_reset_ms;
+  float max_tsdf_dist_for_occ_m;
+  float min_tsdf_weight;
+} pc;
+
+void update_voxel(uint slot, uint v_lin) {
+  uint gidx = slot * kVoxelsPerBlock + v_lin;
+  vec2 tv = tsdf_voxels[gidx];
+  if (tv.y < pc.min_tsdf_weight) {
+    return;
+  }
+
+  uvec4 fs = freespace_voxels[gidx];
+  if (fs.w == 0u) {
+    fs.x = pc.current_time_ms;
+    fs.y = 0u;
+    fs.z = 0u;
+    fs.w = 1u;
+  }
+
+  bool is_occupied = (tv.x <= pc.max_tsdf_dist_for_occ_m);
+  if (is_occupied) {
+    fs.x = pc.current_time_ms;
+    fs.y += pc.dt_ms;
+    if (fs.y >= pc.min_consecutive_occ_for_reset_ms) {
+      fs.z = 0u;
+    }
+  } else {
+    fs.y = 0u;
+    if (pc.current_time_ms >= fs.x &&
+        (pc.current_time_ms - fs.x) >= pc.min_duration_for_freespace_ms) {
+      fs.z = 1u;
+    }
+  }
+
+  freespace_voxels[gidx] = fs;
+}
+
+void main() {
+  uint slot = active_slots[gl_WorkGroupID.x];
+  uint lid = gl_LocalInvocationID.x;
+  update_voxel(slot, lid);
+  update_voxel(slot, lid + 256u);
+}

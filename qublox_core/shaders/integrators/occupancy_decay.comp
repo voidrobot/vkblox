@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox occupancy_decay_integrator_impl.cuh equivalent:
+// Linearly decays log_odds toward 0.0 (p = 0.5 unknown).
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) buffer OccupancyPoolBuffer {
+  float log_odds[];
+};
+
+layout(push_constant) uniform PushConstants {
+  float occupied_decay_log_odds;  // negative (e.g. log_odds(0.4) = -0.4055)
+  float free_decay_log_odds;      // positive (e.g. log_odds(0.55) = +0.2007)
+} pc;
+
+void decay_voxel(uint slot, uint v_lin) {
+  uint gidx = slot * kVoxelsPerBlock + v_lin;
+  float lo = log_odds[gidx];
+  if (lo > 0.0) {
+    lo = max(0.0, lo + pc.occupied_decay_log_odds);
+  } else if (lo < 0.0) {
+    lo = min(0.0, lo + pc.free_decay_log_odds);
+  }
+  log_odds[gidx] = lo;
+}
+
+void main() {
+  uint slot = active_slots[gl_WorkGroupID.x];
+  uint lid = gl_LocalInvocationID.x;
+  decay_voxel(slot, lid);
+  decay_voxel(slot, lid + 256u);
+}

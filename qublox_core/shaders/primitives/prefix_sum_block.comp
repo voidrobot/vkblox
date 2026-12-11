@@ -1,0 +1,60 @@
+#version 450
+
+// Blelloch workgroup-level exclusive prefix sum (256 elements per workgroup).
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InBuffer {
+  uint in_data[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer OutBuffer {
+  uint out_data[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer BlockSumsBuffer {
+  uint block_sums[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint count;
+} pc;
+
+shared uint sdata[256];
+
+void main() {
+  uint lid = gl_LocalInvocationID.x;
+  uint gid = gl_WorkGroupID.x * 256u + lid;
+
+  sdata[lid] = (gid < pc.count) ? in_data[gid] : 0u;
+  barrier();
+
+  // Up-sweep (reduce) phase
+  for (uint stride = 1u; stride < 256u; stride <<= 1u) {
+    uint idx = (lid + 1u) * (stride << 1u) - 1u;
+    if (idx < 256u) {
+      sdata[idx] += sdata[idx - stride];
+    }
+    barrier();
+  }
+
+  if (lid == 0u) {
+    block_sums[gl_WorkGroupID.x] = sdata[255];
+    sdata[255] = 0u;
+  }
+  barrier();
+
+  // Down-sweep phase
+  for (uint stride = 128u; stride >= 1u; stride >>= 1u) {
+    uint idx = (lid + 1u) * (stride << 1u) - 1u;
+    if (idx < 256u) {
+      uint t = sdata[idx - stride];
+      sdata[idx - stride] = sdata[idx];
+      sdata[idx] += t;
+    }
+    barrier();
+  }
+
+  if (gid < pc.count) {
+    out_data[gid] = sdata[lid];
+  }
+}

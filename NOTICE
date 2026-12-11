@@ -1,0 +1,10 @@
+qublox
+Copyright 2026 voidrobot
+
+This project is an independent Vulkan Compute implementation inspired by and
+referencing the mathematical formulations, voxel block layout, and ROS 2
+interface conventions of NVIDIA Isaac nvblox and ETH Zurich voxblox.
+
+Reference upstream projects (Apache License 2.0):
+- NVIDIA nvblox: Copyright (c) 2022-2025, NVIDIA CORPORATION.
+- ETH Zurich voxblox: Copyright (c) 2016, ETH Zurich.

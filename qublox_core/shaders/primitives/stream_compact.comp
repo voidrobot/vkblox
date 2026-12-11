@@ -1,0 +1,26 @@
+#version 450
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer FlagsBuffer {
+  uint flags[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer OffsetsBuffer {
+  uint offsets[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer CompactedIndicesBuffer {
+  uint out_indices[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint count;
+} pc;
+
+void main() {
+  uint gid = gl_GlobalInvocationID.x;
+  if (gid < pc.count && flags[gid] != 0u) {
+    out_indices[offsets[gid]] = gid;
+  }
+}

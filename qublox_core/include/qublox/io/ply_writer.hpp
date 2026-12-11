@@ -1,0 +1,35 @@
+#pragma once
+
+#include "qublox/map/layer.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+namespace qublox::io {
+
+struct TriangleMesh {
+  std::vector<Vec3f> vertices;  // 3 vertices per triangle (flat non-indexed)
+  std::vector<Vec3f> normals;
+  std::vector<uint32_t> rgba_colors;
+
+  size_t num_triangles() const { return vertices.size() / 3u; }
+};
+
+// Writes surface voxels (weight >= min_weight && |distance| <= max_abs_distance_m)
+// as an ASCII PLY point cloud with optional RGB colors from color_layer.
+// Returns the number of exported vertices.
+size_t write_tsdf_surface_ply(
+    const TsdfLayer& tsdf_layer,
+    const ColorLayer* color_layer,
+    const std::filesystem::path& output_path,
+    float min_weight = 1e-4f,
+    float max_abs_distance_vox = 0.75f);
+
+// Writes a triangle mesh (vertices + normals + RGB + face list) as an ASCII PLY file.
+size_t write_triangle_mesh_ply(
+    const TriangleMesh& mesh,
+    const std::filesystem::path& output_path);
+
+}  // namespace qublox::io

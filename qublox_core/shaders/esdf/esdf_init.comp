@@ -1,0 +1,60 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Initializes ESDF voxel pool from TSDF pool using upstream nvblox TsdfSiteFunctor rules:
+// observed = (weight >= min_weight), is_inside = (distance <= 0), is_site = is_inside && |distance| <= max_site_dist_m.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer TsdfPoolBuffer {
+  vec2 tsdf_voxels[];  // x = distance, y = weight
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer EsdfPoolBuffer {
+  // xyz = parent_direction (voxel coords), w = dist_sq (bits 0..23) | flags (24=observed, 25=site, 26=inside)
+  ivec4 esdf_voxels[];
+};
+
+layout(push_constant) uniform PushConstants {
+  float min_tsdf_weight;
+  float max_site_distance_m;
+  uint max_dist_sq_vox;
+} pc;
+
+const uint kFlagObserved = 1u << 24u;
+const uint kFlagSite     = 1u << 25u;
+const uint kFlagInside   = 1u << 26u;
+
+void init_voxel(uint slot, uint v_lin) {
+  uint gidx = slot * kVoxelsPerBlock + v_lin;
+  vec2 tv = tsdf_voxels[gidx];
+
+  uint flags = 0u;
+  uint dist_sq = pc.max_dist_sq_vox;
+
+  if (tv.y >= pc.min_tsdf_weight) {
+    flags |= kFlagObserved;
+    bool inside = (tv.x <= 0.0);
+    if (inside) {
+      flags |= kFlagInside;
+      if (abs(tv.x) <= pc.max_site_distance_m) {
+        flags |= kFlagSite;
+        dist_sq = 0u;
+      }
+    }
+  }
+
+  esdf_voxels[gidx] = ivec4(0, 0, 0, int((dist_sq & 0x00FFFFFFu) | flags));
+}
+
+void main() {
+  uint slot = active_slots[gl_WorkGroupID.x];
+  uint lid = gl_LocalInvocationID.x;
+  init_voxel(slot, lid);
+  init_voxel(slot, lid + 256u);
+}

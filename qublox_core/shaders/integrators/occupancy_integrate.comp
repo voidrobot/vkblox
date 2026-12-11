@@ -1,0 +1,125 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox projective_occupancy_integrator_impl.cuh equivalent.
+// When mask_only != 0, integrates only pixels with dynamic mask > 0 (dynamic object layer).
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer DepthBuffer {
+  float depth_data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer MaskBuffer {
+  uint mask_packed[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer VisibleSlotsBuffer {
+  uint visible_slots[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 4) buffer OccupancyPoolBuffer {
+  float log_odds[];
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer FrameParamsBuffer {
+  vec4 t_l_c_row0;
+  vec4 t_l_c_row1;
+  vec4 t_l_c_row2;
+  vec4 t_c_l_row0;
+  vec4 t_c_l_row1;
+  vec4 t_c_l_row2;
+  vec4 intrinsics;
+  uvec4 img_info;
+  vec4 integ_params;   // voxel_size, trunc_dist_m, min_depth_m, max_depth_m
+  vec4 integ_params2;
+  uvec4 map_params;
+} fp;
+
+layout(push_constant) uniform PushConstants {
+  float free_log_odds;
+  float occupied_log_odds;
+  float min_log_odds;
+  float max_log_odds;
+  uint mask_only;  // 1 = only integrate dynamic-masked pixels as occupied
+} pc;
+
+vec3 transform_c_l(vec3 p_l) {
+  return vec3(
+      dot(fp.t_c_l_row0.xyz, p_l) + fp.t_c_l_row0.w,
+      dot(fp.t_c_l_row1.xyz, p_l) + fp.t_c_l_row1.w,
+      dot(fp.t_c_l_row2.xyz, p_l) + fp.t_c_l_row2.w);
+}
+
+bool is_masked(uint pixel_idx) {
+  uint word = mask_packed[pixel_idx >> 2u];
+  uint shift = (pixel_idx & 3u) * 8u;
+  return ((word >> shift) & 0xFFu) != 0u;
+}
+
+void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
+  uvec3 vc = voxel_coords_from_linear(v_lin);
+  float voxel_size = fp.integ_params.x;
+  float trunc_dist = fp.integ_params.y;
+  float min_d = fp.integ_params.z;
+  float max_d = fp.integ_params.w;
+
+  vec3 p_l = (vec3(bidx * 8 + ivec3(vc)) + vec3(0.5)) * voxel_size;
+  vec3 p_c = transform_c_l(p_l);
+  if (p_c.z < min_d || p_c.z > max_d + trunc_dist) {
+    return;
+  }
+
+  float inv_z = 1.0 / p_c.z;
+  float uf = fp.intrinsics.x * p_c.x * inv_z + fp.intrinsics.z;
+  float vf = fp.intrinsics.y * p_c.y * inv_z + fp.intrinsics.w;
+  uint width = fp.img_info.x;
+  uint height = fp.img_info.y;
+  if (uf < 0.0 || uf >= float(width) || vf < 0.0 || vf >= float(height)) {
+    return;
+  }
+
+  uint pix = uint(vf) * width + uint(uf);
+  float d_meas = depth_data[pix];
+  if (d_meas < min_d || d_meas > max_d) {
+    return;
+  }
+
+  bool masked = (fp.map_params.w != 0u) && is_masked(pix);
+  float sdf = d_meas - p_c.z;
+  if (sdf < -trunc_dist) {
+    return;
+  }
+
+  uint gidx = slot * kVoxelsPerBlock + v_lin;
+  float cur = log_odds[gidx];
+  float delta = 0.0;
+
+  if (pc.mask_only != 0u) {
+    // Dynamic layer: masked surface band -> occupied; non-masked ray in front -> free.
+    if (masked && abs(sdf) <= trunc_dist) {
+      delta = pc.occupied_log_odds;
+    } else if (!masked && sdf > trunc_dist * 0.5) {
+      delta = pc.free_log_odds;
+    } else {
+      return;
+    }
+  } else {
+    delta = (sdf <= 0.0) ? pc.occupied_log_odds : pc.free_log_odds;
+  }
+
+  log_odds[gidx] = clamp(cur + delta, pc.min_log_odds, pc.max_log_odds);
+}
+
+void main() {
+  uint slot = visible_slots[gl_WorkGroupID.x];
+  ivec3 bidx = block_meta[slot].xyz;
+  uint lid = gl_LocalInvocationID.x;
+  integrate_occ_voxel(slot, bidx, lid);
+  integrate_occ_voxel(slot, bidx, lid + 256u);
+}
