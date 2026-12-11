@@ -60,6 +60,14 @@ class VulkanDynamicLayer {
       const cpu_ref::EsdfIntegratorConfig& esdf_config,
       uint32_t max_propagation_iters = 16u);
 
+  // Fast Nav2 2D ESDF slice (upstream integrateSlice equivalent):
+  // Z-column squash + 2-pass exact separable 2D EDT in a SINGLE vkQueueSubmit!
+  EsdfSlice2D compute_fast_slice_2d(
+      const VulkanTsdfMapper& mapper,
+      const cpu_ref::EsdfIntegratorConfig& esdf_config,
+      bool use_dynamic = true,
+      double* gpu_ms_out = nullptr);
+
   // Counts currently occupied voxels (log_odds > 0) in the dynamic Occupancy layer.
   size_t count_dynamic_occupied_voxels(const VulkanTsdfMapper& mapper) const;
   size_t count_high_confidence_freespace_voxels(const VulkanTsdfMapper& mapper) const;
@@ -73,10 +81,16 @@ class VulkanDynamicLayer {
   vk::ComputePipeline pipe_occ_decay_{};
   vk::ComputePipeline pipe_freespace_update_{};
   vk::ComputePipeline pipe_esdf_init_combined_{};
+  vk::ComputePipeline pipe_esdf_squash_2d_{};
+  vk::ComputePipeline pipe_esdf_edt_2d_{};
 
   vk::Buffer buf_active_slots_{};
+  vk::Buffer buf_linear_slots_{};
   vk::Buffer buf_occ_pool_{};
   vk::Buffer buf_freespace_pool_{};
+  vk::Buffer buf_2d_tmp0_{};
+  vk::Buffer buf_2d_tmp1_{};
+  size_t slice_2d_cap_ = 0u;
 };
 
 }  // namespace qublox::gpu

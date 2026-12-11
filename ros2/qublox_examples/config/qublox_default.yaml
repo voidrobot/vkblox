@@ -1,0 +1,15 @@
+qublox_node:
+  ros__parameters:
+    global_frame: "odom"
+    mapping_type: "static_tsdf"   # "static_tsdf" or "dynamic"
+    esdf_mode: "2d"               # "2d" (fast Nav2 slice) or "3d"
+    voxel_size: 0.05
+    max_integration_distance_m: 5.0
+    esdf_slice_min_height: 0.1
+    esdf_slice_max_height: 1.5
+    esdf_slice_height: 0.5
+    update_esdf_rate_hz: 10.0
+    update_mesh_rate_hz: 2.0
+    max_blocks: 8192
+    decay_radius_m: 0.0
+    max_age_frames: 0

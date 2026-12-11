@@ -754,4 +754,148 @@ DispatchTiming VulkanContext::dispatch_sync(
   return timing;
 }
 
+DispatchTiming VulkanContext::dispatch_batch_sync(
+    const std::vector<BatchDispatchItem>& items) const {
+  if (items.empty()) {
+    return DispatchTiming{};
+  }
+
+  std::vector<VkDescriptorSet> desc_sets;
+  desc_sets.reserve(items.size());
+
+  VkCommandBufferAllocateInfo cb_alloc{};
+  cb_alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  cb_alloc.commandPool = command_pool_;
+  cb_alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  cb_alloc.commandBufferCount = 1;
+
+  VkCommandBuffer cmd = VK_NULL_HANDLE;
+  check_vk(vkAllocateCommandBuffers(device_, &cb_alloc, &cmd), "vkAllocateCommandBuffers(batch)");
+
+  VkCommandBufferBeginInfo begin_info{};
+  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  check_vk(vkBeginCommandBuffer(cmd, &begin_info), "vkBeginCommandBuffer(batch)");
+
+  if (timestamp_query_pool_ != VK_NULL_HANDLE) {
+    vkCmdResetQueryPool(cmd, timestamp_query_pool_, 0, 2);
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamp_query_pool_, 0);
+  }
+
+  for (size_t idx = 0; idx < items.size(); ++idx) {
+    const auto& item = items[idx];
+    const ComputePipeline& pipeline = *item.pipeline;
+    if (item.buffers.size() != pipeline.binding_count) {
+      throw std::runtime_error("Batch buffer count does not match pipeline binding count.");
+    }
+
+    VkDescriptorSetAllocateInfo ds_alloc{};
+    ds_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    ds_alloc.descriptorPool = descriptor_pool_;
+    ds_alloc.descriptorSetCount = 1;
+    ds_alloc.pSetLayouts = &pipeline.descriptor_set_layout;
+
+    VkDescriptorSet desc_set = VK_NULL_HANDLE;
+    check_vk(vkAllocateDescriptorSets(device_, &ds_alloc, &desc_set),
+             "vkAllocateDescriptorSets(batch)");
+    desc_sets.push_back(desc_set);
+
+    std::vector<VkDescriptorBufferInfo> buf_infos(item.buffers.size());
+    std::vector<VkWriteDescriptorSet> writes(item.buffers.size());
+    for (size_t i = 0; i < item.buffers.size(); ++i) {
+      buf_infos[i].buffer = item.buffers[i]->handle;
+      buf_infos[i].offset = 0;
+      buf_infos[i].range = item.buffers[i]->size;
+
+      writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      writes[i].dstSet = desc_set;
+      writes[i].dstBinding = static_cast<uint32_t>(i);
+      writes[i].descriptorCount = 1;
+      writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+      writes[i].pBufferInfo = &buf_infos[i];
+    }
+    vkUpdateDescriptorSets(
+        device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
+    vkCmdBindDescriptorSets(
+        cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline_layout, 0, 1, &desc_set, 0, nullptr);
+    if (!item.push_constants.empty()) {
+      vkCmdPushConstants(
+          cmd,
+          pipeline.pipeline_layout,
+          VK_SHADER_STAGE_COMPUTE_BIT,
+          0,
+          static_cast<uint32_t>(item.push_constants.size()),
+          item.push_constants.data());
+    }
+    vkCmdDispatch(cmd, item.group_count_x, item.group_count_y, item.group_count_z);
+
+    VkMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = (idx + 1 == items.size())
+                                ? (VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT)
+                                : (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdPipelineBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        (idx + 1 == items.size())
+            ? (VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+            : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0,
+        1,
+        &barrier,
+        0,
+        nullptr,
+        0,
+        nullptr);
+  }
+
+  if (timestamp_query_pool_ != VK_NULL_HANDLE) {
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, timestamp_query_pool_, 1);
+  }
+
+  check_vk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer(batch)");
+  check_vk(vkResetFences(device_, 1, &fence_), "vkResetFences(batch)");
+
+  VkSubmitInfo submit{};
+  submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit.commandBufferCount = 1;
+  submit.pCommandBuffers = &cmd;
+
+  const auto t0 = std::chrono::steady_clock::now();
+  check_vk(vkQueueSubmit(compute_queue_, 1, &submit, fence_), "vkQueueSubmit(batch)");
+  check_vk(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences(batch)");
+  const auto t1 = std::chrono::steady_clock::now();
+
+  DispatchTiming timing{};
+  timing.host_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+  if (timestamp_query_pool_ != VK_NULL_HANDLE) {
+    uint64_t timestamps[2] = {0, 0};
+    VkResult qres = vkGetQueryPoolResults(
+        device_,
+        timestamp_query_pool_,
+        0,
+        2,
+        sizeof(timestamps),
+        timestamps,
+        sizeof(uint64_t),
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+    if (qres == VK_SUCCESS && timestamps[1] >= timestamps[0]) {
+      const double ns = static_cast<double>(timestamps[1] - timestamps[0]) *
+                        static_cast<double>(active_device_info_.timestamp_period_ns);
+      timing.gpu_ms = ns * 1e-6;
+    }
+  }
+
+  vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
+  if (!desc_sets.empty()) {
+    vkFreeDescriptorSets(
+        device_, descriptor_pool_, static_cast<uint32_t>(desc_sets.size()), desc_sets.data());
+  }
+  return timing;
+}
+
 }  // namespace qublox::vk

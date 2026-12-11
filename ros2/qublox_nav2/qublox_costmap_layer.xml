@@ -1,0 +1,7 @@
+<library path="qublox_nav2">
+  <class name="qublox::nav2::QubloxCostmapLayer"
+         type="qublox::nav2::QubloxCostmapLayer"
+         base_class_type="nav2_costmap_2d::Layer">
+    <description>Nav2 costmap layer consuming 2D ESDF slices from qublox_ros.</description>
+  </class>
+</library>

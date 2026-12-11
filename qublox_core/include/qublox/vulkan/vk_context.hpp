@@ -146,6 +146,19 @@ class VulkanContext {
       uint32_t group_count_y = 1,
       uint32_t group_count_z = 1) const;
 
+  // Batches multiple compute dispatches into a single command buffer + single vkQueueSubmit
+  // with COMPUTE->COMPUTE memory barriers between steps (eliminates per-dispatch fence overhead).
+  struct BatchDispatchItem {
+    const ComputePipeline* pipeline = nullptr;
+    std::vector<const Buffer*> buffers;
+    std::vector<uint8_t> push_constants;
+    uint32_t group_count_x = 1;
+    uint32_t group_count_y = 1;
+    uint32_t group_count_z = 1;
+  };
+
+  DispatchTiming dispatch_batch_sync(const std::vector<BatchDispatchItem>& items) const;
+
  private:
   uint32_t find_memory_type(uint32_t type_filter, VkMemoryPropertyFlags required) const;
 

@@ -1,0 +1,125 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox integrateSlice equivalent (Z-column squashing into 2D ESDF sites).
+// Combines static TSDF (excluding high-confidence freespace) + dynamic Occupancy.
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer HashKeysBuffer {
+  uint hash_keys[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer HashValuesBuffer {
+  uint hash_values[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer TsdfPoolBuffer {
+  vec2 tsdf_voxels[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer DynamicOccPoolBuffer {
+  float dyn_log_odds[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer FreespacePoolBuffer {
+  uvec4 freespace_voxels[];
+};
+
+layout(std430, set = 0, binding = 5) writeonly buffer DistSq2DBuffer {
+  // bits 0..23 = dist_sq (0 if site else max_dist_sq_vox), bit 24 = observed
+  uint grid_2d[];
+};
+
+layout(push_constant) uniform PushConstants {
+  int min_vx;
+  int min_vy;
+  int min_vz;
+  int max_vz;
+  uint width;
+  uint height;
+  uint hash_mask;
+  uint max_blocks;
+  float min_tsdf_weight;
+  float max_site_distance_m;
+  uint max_dist_sq_vox;
+  uint use_dynamic;
+} pc;
+
+const uint kFlagObserved = 1u << 24u;
+
+uint lookup_block_slot(ivec3 bidx) {
+  uint key = pack_block_key(bidx);
+  if (key == kEmptyKey) return kInvalidSlot;
+  uint idx = hash_u32(key) & pc.hash_mask;
+  for (uint probe = 0u; probe < 128u; ++probe) {
+    uint cur = hash_keys[idx];
+    if (cur == key) return hash_values[idx];
+    if (cur == kEmptyKey) return kInvalidSlot;
+    idx = (idx + 1u) & pc.hash_mask;
+  }
+  return kInvalidSlot;
+}
+
+int floor_div8(int a) {
+  return (a >= 0) ? (a >> 3) : -(((-a) + 7) >> 3);
+}
+
+void main() {
+  uint gx = gl_GlobalInvocationID.x;
+  uint gy = gl_GlobalInvocationID.y;
+  if (gx >= pc.width || gy >= pc.height) {
+    return;
+  }
+
+  int vx_world = pc.min_vx + int(gx);
+  int vy_world = pc.min_vy + int(gy);
+  int bx = floor_div8(vx_world);
+  int by = floor_div8(vy_world);
+  uint lx = uint(vx_world - bx * 8);
+  uint ly = uint(vy_world - by * 8);
+
+  int min_bz = floor_div8(pc.min_vz);
+  int max_bz = floor_div8(pc.max_vz);
+
+  bool any_observed = false;
+  bool any_site = false;
+
+  for (int bz = min_bz; bz <= max_bz; ++bz) {
+    uint slot = lookup_block_slot(ivec3(bx, by, bz));
+    if (slot == kInvalidSlot || slot >= pc.max_blocks) {
+      continue;
+    }
+    int z_start = max(0, pc.min_vz - bz * 8);
+    int z_end = min(7, pc.max_vz - bz * 8);
+    uint base = slot * kVoxelsPerBlock;
+
+    for (int lz = z_start; lz <= z_end; ++lz) {
+      uint gidx = base + linear_voxel_index(lx, ly, uint(lz));
+      vec2 tv = tsdf_voxels[gidx];
+      bool static_obs = (tv.y >= pc.min_tsdf_weight);
+      bool dyn_occ = (pc.use_dynamic != 0u) && (dyn_log_odds[gidx] > 0.0);
+
+      if (static_obs || dyn_occ) {
+        any_observed = true;
+      }
+
+      if (dyn_occ) {
+        any_site = true;
+      } else if (static_obs && tv.x <= 0.0 && abs(tv.x) <= pc.max_site_distance_m) {
+        bool hc_free = (pc.use_dynamic != 0u) &&
+                       (freespace_voxels[gidx].w != 0u && freespace_voxels[gidx].z != 0u);
+        if (!hc_free) {
+          any_site = true;
+        }
+      }
+    }
+  }
+
+  uint out_val = (any_site ? 0u : pc.max_dist_sq_vox) & 0x00FFFFFFu;
+  if (any_observed) {
+    out_val |= kFlagObserved;
+  }
+  grid_2d[gy * pc.width + gx] = out_val;
+}

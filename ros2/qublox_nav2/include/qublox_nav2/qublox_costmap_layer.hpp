@@ -1,0 +1,41 @@
+#pragma once
+
+#include <nav2_costmap_2d/costmap_layer.hpp>
+#include <qublox_msgs/msg/distance_map_slice.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include <mutex>
+#include <string>
+
+namespace qublox::nav2 {
+
+class QubloxCostmapLayer : public nav2_costmap_2d::CostmapLayer {
+ public:
+  QubloxCostmapLayer() = default;
+  ~QubloxCostmapLayer() override = default;
+
+  void onInitialize() override;
+  void updateBounds(
+      double robot_x, double robot_y, double robot_yaw,
+      double* min_x, double* min_y, double* max_x, double* max_y) override;
+  void updateCosts(
+      nav2_costmap_2d::Costmap2D& master_grid,
+      int min_i, int min_j, int max_i, int max_j) override;
+  void reset() override;
+  bool isClearable() override { return true; }
+
+ private:
+  void on_slice(const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr& msg);
+  bool lookup_slice_distance(double wx, double wy, float& dist_out) const;
+
+  std::string slice_topic_ = "/qublox_node/combined_map_slice";
+  double max_obstacle_distance_ = 1.0;
+  double inflation_distance_ = 0.5;
+  double cost_scaling_factor_ = 5.0;
+
+  rclcpp::Subscription<qublox_msgs::msg::DistanceMapSlice>::SharedPtr sub_slice_;
+  mutable std::mutex slice_mutex_;
+  qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr latest_slice_;
+};
+
+}  // namespace qublox::nav2

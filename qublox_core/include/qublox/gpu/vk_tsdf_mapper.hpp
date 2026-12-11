@@ -78,6 +78,7 @@ class VulkanTsdfMapper {
   const VulkanTsdfMapperConfig& config() const { return config_; }
   uint32_t frame_id() const { return frame_id_; }
   uint32_t active_block_count() const;
+  uint32_t allocated_block_count() const;
 
   // Shared zero-copy GPU buffer accessors for downstream ESDF, Mesh, and Dynamic layers.
   const vk::Buffer& hash_keys_buffer() const { return buf_hash_keys_; }

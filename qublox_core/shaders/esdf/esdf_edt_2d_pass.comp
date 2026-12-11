@@ -1,0 +1,98 @@
+#version 450
+
+// Exact 2D Separable Squared Euclidean Distance Transform:
+// - axis == 0: 1 thread per row (local_size_x=128), exact forward+backward 1D X pass.
+// - axis == 1: 1 thread per 2D cell (local_size_x=16,y=16 via separate shader or 1D index),
+//              exact bounded Y search over [-max_r, +max_r] -> exact 2D Euclidean distance in meters!
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InGridBuffer {
+  uint in_grid[];
+};
+
+layout(std430, set = 0, binding = 1) buffer OutGridBuffer {
+  uint out_grid[];
+};
+
+layout(push_constant) uniform PushConstants {
+  uint width;
+  uint height;
+  uint axis;             // 0 = X pass (packed dist_sq|obs), 1 = Y pass (floatBitsToUint(dist_m))
+  uint max_dist_sq_vox;
+  uint max_radius_vox;
+  float voxel_size;
+} pc;
+
+const uint kDistMask     = 0x00FFFFFFu;
+const uint kFlagObserved = 1u << 24u;
+const float kUnknownDist = -1000.0;
+
+void main() {
+  uint gid = gl_GlobalInvocationID.x;
+
+  if (pc.axis == 0u) {
+    if (gid >= pc.height) return;
+    uint row_base = gid * pc.width;
+
+    // Forward pass (left -> right)
+    int last_site = -100000;
+    for (uint x = 0u; x < pc.width; ++x) {
+      uint raw = in_grid[row_base + x];
+      uint dsq = raw & kDistMask;
+      uint obs = raw & kFlagObserved;
+      if (dsq == 0u) {
+        last_site = int(x);
+      }
+      int dx = int(x) - last_site;
+      uint cand = (dx < 4096) ? uint(dx * dx) : pc.max_dist_sq_vox;
+      out_grid[row_base + x] = (min(min(dsq, cand), pc.max_dist_sq_vox) & kDistMask) | obs;
+    }
+
+    // Backward pass (right -> left)
+    last_site = 1000000;
+    for (int x = int(pc.width) - 1; x >= 0; --x) {
+      uint idx = row_base + uint(x);
+      uint fwd = out_grid[idx];
+      uint dsq_fwd = fwd & kDistMask;
+      uint obs = fwd & kFlagObserved;
+      if (dsq_fwd == 0u) {
+        last_site = x;
+      }
+      int dx = last_site - x;
+      uint cand = (dx < 4096) ? uint(dx * dx) : pc.max_dist_sq_vox;
+      out_grid[idx] = (min(dsq_fwd, cand) & kDistMask) | obs;
+    }
+  } else {
+    // 1 thread per 2D cell -> massive parallelism across Adreno 128-wide subgroups!
+    uint total = pc.width * pc.height;
+    if (gid >= total) return;
+    uint x = gid % pc.width;
+    uint y = gid / pc.width;
+
+    uint center_raw = in_grid[gid];
+    if ((center_raw & kFlagObserved) == 0u) {
+      out_grid[gid] = floatBitsToUint(kUnknownDist);
+      return;
+    }
+
+    uint best_sq = center_raw & kDistMask;
+    if (best_sq > 0u) {
+      int r = int(min(pc.max_radius_vox, uint(ceil(sqrt(float(best_sq))))));
+      int y0 = max(0, int(y) - r);
+      int y1 = min(int(pc.height) - 1, int(y) + r);
+      for (int ky = y0; ky <= y1; ++ky) {
+        int dy = ky - int(y);
+        uint dy_sq = uint(dy * dy);
+        if (dy_sq >= best_sq) continue;
+        uint row_dsq = in_grid[uint(ky) * pc.width + x] & kDistMask;
+        uint cand = row_dsq + dy_sq;
+        if (cand < best_sq) {
+          best_sq = cand;
+        }
+      }
+    }
+
+    float dist_m = sqrt(float(min(best_sq, pc.max_dist_sq_vox))) * pc.voxel_size;
+    out_grid[gid] = floatBitsToUint(dist_m);
+  }
+}

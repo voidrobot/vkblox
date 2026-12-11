@@ -45,6 +45,8 @@ set(QUBLOX_SHADER_SOURCES
   integrators/occupancy_decay.comp
   integrators/freespace_update.comp
   esdf/esdf_init_combined.comp
+  esdf/esdf_squash_2d.comp
+  esdf/esdf_edt_2d_pass.comp
 )
 
 foreach(SHADER_REL ${QUBLOX_SHADER_SOURCES})
@@ -102,6 +104,12 @@ if(QUBLOX_BUILD_BENCHMARKS)
   )
   target_link_libraries(qublox_phase0_bench PRIVATE qublox_core::qublox_core)
   target_compile_options(qublox_phase0_bench PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(qublox_e2e_bench
+    benchmarks/vk_e2e_bench.cpp
+  )
+  target_link_libraries(qublox_e2e_bench PRIVATE qublox_core::qublox_core)
+  target_compile_options(qublox_e2e_bench PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 # Examples

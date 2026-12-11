@@ -164,18 +164,23 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
   for (uint32_t iter = 0u; iter < max_propagation_iters; ++iter) {
     *changed_ptr = 0u;
 
+    // Batch all 6 neighbor-face propagations into ONE vkQueueSubmit per iteration!
+    std::vector<vk::VulkanContext::BatchDispatchItem> prop_batch;
+    prop_batch.reserve(6);
     for (uint32_t axis = 0u; axis < 3u; ++axis) {
       for (int32_t dir : {-1, 1}) {
         PropPush prop_pc{hash_mask, map_max_blocks, axis, dir, max_dist_sq_vox};
-        stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
-            pipe_propagate_,
+        std::vector<uint8_t> pc_bytes(sizeof(prop_pc));
+        std::memcpy(pc_bytes.data(), &prop_pc, sizeof(prop_pc));
+        prop_batch.push_back({
+            &pipe_propagate_,
             {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
              &mapper.hash_values_buffer(), &buf_esdf_pool_, &buf_changed_flag_},
-            &prop_pc,
-            sizeof(prop_pc),
-            active_block_count));
+            std::move(pc_bytes),
+            active_block_count, 1u, 1u});
       }
     }
+    stats.total_gpu_ms += timing_ms(ctx_.dispatch_batch_sync(prop_batch));
 
     stats.propagation_iters = iter + 1u;
     if (*changed_ptr == 0u) {

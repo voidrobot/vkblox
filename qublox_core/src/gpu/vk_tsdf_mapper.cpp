@@ -300,34 +300,60 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
     return stats;
   }
 
-  // Pass 2: Mark visible pool slots -> Prefix-Sum -> Stream Compaction.
+  // Pass 2: Batch mark_visible + 2-level Prefix-Sum + Stream Compaction in ONE vkQueueSubmit!
   std::memset(buf_visible_flags_.mapped, 0, allocated * sizeof(uint32_t));
+  const uint32_t num_groups = (allocated + 255u) / 256u;
+
+  auto make_pc = [](const void* data, size_t bytes) {
+    std::vector<uint8_t> out(bytes);
+    std::memcpy(out.data(), data, bytes);
+    return out;
+  };
+
+  std::vector<vk::VulkanContext::BatchDispatchItem> batch;
+  batch.reserve(5);
+
   const uint32_t mark_pc[3] = {config_.hash_capacity, frame_id_, config_.max_blocks};
-  const auto t_mark = ctx_.dispatch_sync(
-      pipe_mark_visible_,
+  batch.push_back({
+      &pipe_mark_visible_,
       {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
        &buf_visible_flags_, &buf_block_meta_},
-      mark_pc,
-      sizeof(mark_pc),
-      (config_.hash_capacity + 255u) / 256u);
+      make_pc(mark_pc, sizeof(mark_pc)),
+      (config_.hash_capacity + 255u) / 256u, 1u, 1u});
 
-  const uint32_t visible_count =
-      gpu_exclusive_prefix_sum(buf_visible_flags_, buf_visible_offsets_, allocated);
+  batch.push_back({
+      &pipe_prefix_block_,
+      {&buf_visible_flags_, &buf_visible_offsets_, &buf_block_sums_},
+      make_pc(&allocated, sizeof(allocated)),
+      num_groups, 1u, 1u});
 
-  double compact_ms = (t_mark.gpu_ms >= 0.0) ? t_mark.gpu_ms : t_mark.host_ms;
-  if (visible_count > 0u) {
-    const auto t_comp = ctx_.dispatch_sync(
-        pipe_compact_,
-        {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
-        &allocated,
-        sizeof(allocated),
-        (allocated + 255u) / 256u);
-    compact_ms += (t_comp.gpu_ms >= 0.0) ? t_comp.gpu_ms : t_comp.host_ms;
+  if (num_groups > 1u) {
+    batch.push_back({
+        &pipe_prefix_block_,
+        {&buf_block_sums_, &buf_block_sum_offsets_, &buf_dummy_sum_},
+        make_pc(&num_groups, sizeof(num_groups)),
+        1u, 1u, 1u});
+    batch.push_back({
+        &pipe_prefix_add_,
+        {&buf_visible_offsets_, &buf_block_sum_offsets_},
+        make_pc(&allocated, sizeof(allocated)),
+        num_groups, 1u, 1u});
   }
+
+  batch.push_back({
+      &pipe_compact_,
+      {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
+      make_pc(&allocated, sizeof(allocated)),
+      num_groups, 1u, 1u});
+
+  const auto t_compact = ctx_.dispatch_batch_sync(batch);
+  const uint32_t visible_count =
+      (num_groups > 1u) ? *static_cast<const uint32_t*>(buf_dummy_sum_.mapped)
+                        : *static_cast<const uint32_t*>(buf_block_sums_.mapped);
 
   last_visible_count_ = visible_count;
   stats.visible_blocks = visible_count;
-  stats.compact_ms = compact_ms;
+  stats.compact_ms = (t_compact.gpu_ms >= 0.0) ? t_compact.gpu_ms : t_compact.host_ms;
 
   if (visible_count == 0u) {
     return stats;
@@ -418,6 +444,11 @@ uint32_t VulkanTsdfMapper::active_block_count() const {
     }
   }
   return count;
+}
+
+uint32_t VulkanTsdfMapper::allocated_block_count() const {
+  const auto* alloc_state = static_cast<const AllocStateGpu*>(buf_alloc_state_.mapped);
+  return std::min(alloc_state->allocated_blocks, config_.max_blocks);
 }
 
 std::vector<uint32_t> VulkanTsdfMapper::collect_active_slots(
