@@ -66,7 +66,7 @@ VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_
   buf_changed_flag_ = ctx_.create_storage_buffer(sizeof(uint32_t), true);
 
   // Initial 2D slice buffer (512x512 floats = 1 MiB, grows on demand).
-  slice_2d_capacity_floats_ = 512u * 512u;
+  slice_2d_capacity_floats_ = size_t{512} * size_t{512};
   buf_slice_2d_ = ctx_.create_storage_buffer(slice_2d_capacity_floats_ * sizeof(float), true);
 }
 

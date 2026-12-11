@@ -50,7 +50,7 @@ VulkanDynamicLayer::VulkanDynamicLayer(
   buf_freespace_pool_ = ctx_.create_storage_buffer(
       static_cast<VkDeviceSize>(max_blocks_) * kVoxelsPerBlock * 4u * sizeof(uint32_t), true);
 
-  slice_2d_cap_ = 512u * 512u;
+  slice_2d_cap_ = size_t{512} * size_t{512};
   buf_2d_tmp0_ = ctx_.create_storage_buffer(slice_2d_cap_ * sizeof(uint32_t), true);
   buf_2d_tmp1_ = ctx_.create_storage_buffer(slice_2d_cap_ * sizeof(uint32_t), true);
 

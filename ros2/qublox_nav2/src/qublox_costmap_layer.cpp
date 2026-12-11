@@ -70,8 +70,13 @@ bool QubloxCostmapLayer::lookup_slice_distance(double wx, double wy, float& dist
       gy >= static_cast<int>(latest_slice_->height)) {
     return false;
   }
-  const float d = latest_slice_->data[static_cast<size_t>(gy) * latest_slice_->width +
-                                      static_cast<size_t>(gx)];
+  const size_t idx =
+      static_cast<size_t>(gy) * static_cast<size_t>(latest_slice_->width) +
+      static_cast<size_t>(gx);
+  if (idx >= latest_slice_->data.size()) {
+    return false;
+  }
+  const float d = latest_slice_->data[idx];
   if (d <= latest_slice_->unknown_value * 0.5f) {
     return false;
   }

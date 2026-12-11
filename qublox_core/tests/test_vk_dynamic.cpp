@@ -130,11 +130,39 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
   const auto slice_cleared = esdf_int.extract_slice_2d(mapper, ecfg);
   expect_true(slice_cleared.width > 0 && slice_cleared.height > 0, "2D ESDF slice valid");
 
+  // Also verify compute_fast_slice_2d (Z-column squash + exact 2D EDT) directly!
+  double fast_ms = 0.0;
+  const auto fast_slice = dyn_layer.compute_fast_slice_2d(mapper, ecfg, true, &fast_ms);
+  expect_true(fast_slice.width == slice_cleared.width && fast_slice.height == slice_cleared.height,
+              "Fast 2D slice dimensions match 3D-extracted 2D slice");
+  size_t fast_obs = 0;
+  for (float d : fast_slice.distances) {
+    if (d > qublox::kEsdfUnknownDistance * 0.5f) {
+      expect_true(d >= 0.0f && d <= ecfg.max_esdf_distance_m + 1e-3f,
+                  "Fast 2D slice distance in [0, max_esdf_distance_m]");
+      ++fast_obs;
+    }
+  }
+  expect_true(fast_obs > 100u, "Fast 2D slice has >100 observed cells");
+
+  // Re-introduce dynamic object and confirm compute_fast_slice_2d drops distance near (0,0) to 0.0m!
+  for (int f = 0; f < 3; ++f) {
+    mapper.integrate_depth(dyn_depth, cam, qublox::Transform::identity(), &dyn_mask);
+    dyn_layer.integrate_dynamic_occupancy(mapper, true);
+  }
+  const auto fast_with_dyn = dyn_layer.compute_fast_slice_2d(mapper, ecfg, true);
+  size_t zero_cells_dyn = 0;
+  for (float d : fast_with_dyn.distances) {
+    if (d >= 0.0f && d < 1e-3f) ++zero_cells_dyn;
+  }
+  expect_true(zero_cells_dyn > 10u, "Fast 2D slice detects dynamic obstacle cells at distance == 0");
+
   std::cout << std::fixed << std::setprecision(3);
   std::cout << "[PASS] test_dynamic_ghost_suppression_and_esdf (hc_freespace=" << hc_freespace
             << ", dyn_occ_present=" << dyn_occ_present
             << ", dyn_occ_after=" << dyn_occ_after
             << ", esdf_cleared_d=" << ev_cleared->distance_m << "m"
+            << ", fast_2d_obs=" << fast_obs << ", fast_2d_dyn_zeros=" << zero_cells_dyn
             << ", combined_esdf_ms=" << estats.total_gpu_ms
             << ", dmabuf_enabled=" << (ctx.dmabuf_import_enabled() ? "YES" : "NO") << ")\n";
 }

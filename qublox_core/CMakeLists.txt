@@ -156,6 +156,13 @@ if(QUBLOX_BUILD_TESTS)
   target_link_libraries(test_vk_dynamic PRIVATE qublox_core::qublox_core)
   target_compile_options(test_vk_dynamic PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME test_vk_dynamic COMMAND test_vk_dynamic)
+
+  add_executable(test_core_unit
+    tests/test_core_unit.cpp
+  )
+  target_link_libraries(test_core_unit PRIVATE qublox_core::qublox_core PNG::PNG)
+  target_compile_options(test_core_unit PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME test_core_unit COMMAND test_core_unit)
 endif()
 
 # Install & Export (supports pure CMake and colcon find_package(qublox_core REQUIRED))

@@ -26,7 +26,8 @@ struct FrameParamsGpu {
   uint32_t map_params[4];
 };
 
-static_assert(sizeof(FrameParamsGpu) == 11 * 16, "FrameParamsGpu must be 176 bytes (std430 vec4).");
+static_assert(sizeof(FrameParamsGpu) == size_t{11} * size_t{16},
+              "FrameParamsGpu must be 176 bytes (std430 vec4).");
 
 struct AllocStateGpu {
   uint32_t allocated_blocks;

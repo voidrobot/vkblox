@@ -14,6 +14,10 @@
   <depend>pluginlib</depend>
   <depend>qublox_msgs</depend>
 
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>rclcpp_lifecycle</test_depend>
+  <test_depend>tf2_ros</test_depend>
+
   <export>
     <build_type>ament_cmake</build_type>
     <costmap_2d plugin="${prefix}/qublox_costmap_layer.xml" />

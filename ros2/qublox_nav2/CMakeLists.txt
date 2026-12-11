@@ -43,4 +43,19 @@ install(FILES qublox_costmap_layer.xml
   DESTINATION share/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(rclcpp_lifecycle REQUIRED)
+  find_package(tf2_ros REQUIRED)
+  ament_add_gtest(test_costmap_layer test/test_costmap_layer.cpp)
+  target_link_libraries(test_costmap_layer ${PROJECT_NAME})
+  ament_target_dependencies(test_costmap_layer
+    rclcpp
+    rclcpp_lifecycle
+    nav2_costmap_2d
+    qublox_msgs
+    tf2_ros
+  )
+endif()
+
 ament_package()
