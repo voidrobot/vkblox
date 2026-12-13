@@ -32,6 +32,7 @@ class QubloxCostmapLayer : public nav2_costmap_2d::CostmapLayer {
   double max_obstacle_distance_ = 1.0;
   double inflation_distance_ = 0.5;
   double cost_scaling_factor_ = 5.0;
+  bool convert_to_binary_costmap_ = true;
 
   rclcpp::Subscription<qublox_msgs::msg::DistanceMapSlice>::SharedPtr sub_slice_;
   mutable std::mutex slice_mutex_;

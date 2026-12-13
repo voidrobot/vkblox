@@ -23,9 +23,10 @@ services:
       - DISPLAY=${DISPLAY:-:0}
       - QT_X11_NO_MITSHM=1
       - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/fastdds_udp.xml
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/${QUBLOX_DDS_PROFILE:-fastdds_local.xml}
     volumes:
       - ..:/workspace/qublox:rw
+      - ../ros2/qublox_examples/config/fastdds_local.xml:/etc/qublox/fastdds_local.xml:ro
       - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}:/root/.nv/ComputeCache:rw
@@ -48,12 +49,14 @@ services:
       - DISPLAY=${DISPLAY:-:0}
       - QT_X11_NO_MITSHM=1
       - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/fastdds_udp.xml
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/${QUBLOX_DDS_PROFILE:-fastdds_local.xml}
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
     volumes:
       - ..:/workspace/qublox:rw
+      - ../ros2/qublox_examples/config/fastdds_local.xml:/etc/qublox/fastdds_local.xml:ro
       - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - /usr/share/vulkan/icd.d/nvidia_icd.json:/usr/share/vulkan/icd.d/nvidia_icd.json:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}:/root/.nv/ComputeCache:rw
     deploy:
@@ -77,11 +80,12 @@ services:
       - PRIVACY_CONSENT=Y
       - DISPLAY=${DISPLAY:-:0}
       - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/fastdds_udp.xml
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/${QUBLOX_DDS_PROFILE:-fastdds_local.xml}
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
     volumes:
       - ./scripts:/workspace/scripts:ro
+      - ../ros2/qublox_examples/config/fastdds_local.xml:/etc/qublox/fastdds_local.xml:ro
       - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/cache:/isaac-sim/.cache:rw

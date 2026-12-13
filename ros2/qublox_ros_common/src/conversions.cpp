@@ -310,4 +310,152 @@ visualization_msgs::msg::Marker mesh_to_marker(
   return marker;
 }
 
+sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
+    const EsdfSlice2D& slice,
+    const std_msgs::msg::Header& header,
+    float slice_height_m) {
+  sensor_msgs::msg::PointCloud2 msg{};
+  msg.header = header;
+  msg.height = 1u;
+  msg.is_bigendian = false;
+  msg.is_dense = true;
+  msg.point_step = 16u;
+
+  msg.fields.resize(4u);
+  const char* names[4] = {"x", "y", "z", "intensity"};
+  for (uint32_t i = 0u; i < 4u; ++i) {
+    msg.fields[i].name = names[i];
+    msg.fields[i].offset = i * 4u;
+    msg.fields[i].datatype = sensor_msgs::msg::PointField::FLOAT32;
+    msg.fields[i].count = 1u;
+  }
+
+  std::vector<float> pts;
+  pts.reserve(slice.distances.size() * 4u);
+  for (int y = 0; y < slice.height; ++y) {
+    const float wy = slice.min_y + (static_cast<float>(y) + 0.5f) * slice.voxel_size;
+    for (int x = 0; x < slice.width; ++x) {
+      const float d = slice.distances[static_cast<size_t>(y) * static_cast<size_t>(slice.width) +
+                                      static_cast<size_t>(x)];
+      if (!std::isfinite(d) || d <= kEsdfUnknownDistance * 0.5f) {
+        continue;
+      }
+      const float wx = slice.min_x + (static_cast<float>(x) + 0.5f) * slice.voxel_size;
+      pts.push_back(wx);
+      pts.push_back(wy);
+      pts.push_back(slice_height_m);
+      pts.push_back(d);
+    }
+  }
+
+  const uint32_t npts = static_cast<uint32_t>(pts.size() / 4u);
+  msg.width = npts;
+  msg.row_step = npts * msg.point_step;
+  msg.data.resize(static_cast<size_t>(msg.row_step));
+  if (npts > 0u) {
+    std::memcpy(msg.data.data(), pts.data(), msg.data.size());
+  }
+  return msg;
+}
+
+visualization_msgs::msg::Marker dynamic_voxels_to_marker(
+    const std::vector<Vec3f>& points,
+    float voxel_size_m,
+    const std_msgs::msg::Header& header) {
+  visualization_msgs::msg::Marker marker{};
+  marker.header = header;
+  marker.ns = "qublox_dynamic_occupancy";
+  marker.id = 0;
+  marker.type = visualization_msgs::msg::Marker::CUBE_LIST;
+  marker.action = points.empty() ? visualization_msgs::msg::Marker::DELETE
+                                 : visualization_msgs::msg::Marker::ADD;
+  marker.scale.x = voxel_size_m;
+  marker.scale.y = voxel_size_m;
+  marker.scale.z = voxel_size_m;
+  marker.color.r = 0.15f;
+  marker.color.g = 0.95f;
+  marker.color.b = 0.25f;
+  marker.color.a = 0.90f;
+
+  marker.points.resize(points.size());
+  for (size_t i = 0; i < points.size(); ++i) {
+    marker.points[i].x = points[i].x;
+    marker.points[i].y = points[i].y;
+    marker.points[i].z = points[i].z;
+  }
+  return marker;
+}
+
+qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
+    const std::vector<Vec3f>& points,
+    float voxel_size_m,
+    float block_size_m,
+    const std_msgs::msg::Header& header) {
+  qublox_msgs::msg::VoxelBlockLayer msg{};
+  msg.header = header;
+  msg.block_size_m = block_size_m;
+  msg.voxel_size_m = voxel_size_m;
+  msg.clear = true;
+  if (points.empty()) {
+    return msg;
+  }
+
+  qublox_msgs::msg::Index3D bidx{};
+  msg.block_indices.push_back(bidx);
+
+  qublox_msgs::msg::VoxelBlock blk{};
+  blk.centers.resize(points.size());
+  blk.colors.resize(points.size());
+  for (size_t i = 0; i < points.size(); ++i) {
+    blk.centers[i].x = points[i].x;
+    blk.centers[i].y = points[i].y;
+    blk.centers[i].z = points[i].z;
+    blk.colors[i].r = 0.20f;
+    blk.colors[i].g = 0.95f;
+    blk.colors[i].b = 0.25f;
+    blk.colors[i].a = 0.90f;
+  }
+  msg.blocks.push_back(std::move(blk));
+  return msg;
+}
+
+sensor_msgs::msg::Image depth_mask_overlay_to_ros(
+    const DepthImage& depth,
+    const MaskImage* mask,
+    const std_msgs::msg::Header& header,
+    float max_depth_m) {
+  sensor_msgs::msg::Image msg{};
+  msg.header = header;
+  msg.width = static_cast<uint32_t>(depth.width);
+  msg.height = static_cast<uint32_t>(depth.height);
+  msg.encoding = "rgb8";
+  msg.is_bigendian = false;
+  msg.step = msg.width * 3u;
+  msg.data.resize(static_cast<size_t>(msg.step) * static_cast<size_t>(msg.height));
+
+  const float inv_max = (max_depth_m > 1e-4f) ? (1.0f / max_depth_m) : 1.0f;
+  const bool has_mask =
+      (mask != nullptr && mask->width == depth.width && mask->height == depth.height);
+  const size_t n = static_cast<size_t>(depth.width) * static_cast<size_t>(depth.height);
+  for (size_t i = 0; i < n; ++i) {
+    const float d = depth.data[i];
+    uint8_t g = 0u;
+    if (std::isfinite(d) && d > 0.0f) {
+      const float norm = (d * inv_max > 1.0f) ? 1.0f : (d * inv_max);
+      g = static_cast<uint8_t>((1.0f - norm) * 255.0f);
+    }
+    const bool masked = has_mask && (mask->data[i] != 0u);
+    if (masked) {
+      msg.data[i * 3u + 0u] = 255u;
+      msg.data[i * 3u + 1u] = static_cast<uint8_t>(g / 3u);
+      msg.data[i * 3u + 2u] = static_cast<uint8_t>(g / 3u);
+    } else {
+      msg.data[i * 3u + 0u] = g;
+      msg.data[i * 3u + 1u] = g;
+      msg.data[i * 3u + 2u] = g;
+    }
+  }
+  return msg;
+}
+
 }  // namespace qublox::ros

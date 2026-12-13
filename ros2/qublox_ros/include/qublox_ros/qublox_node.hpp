@@ -9,10 +9,12 @@
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <qublox_msgs/msg/distance_map_slice.hpp>
 #include <qublox_msgs/msg/mesh.hpp>
+#include <qublox_msgs/msg/voxel_block_layer.hpp>
 #include <qublox_msgs/srv/file_path.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 #include <visualization_msgs/msg/marker.hpp>
@@ -81,6 +83,11 @@ class QubloxNode : public rclcpp::Node {
   rclcpp::Publisher<qublox_msgs::msg::DistanceMapSlice>::SharedPtr pub_static_slice_;
   rclcpp::Publisher<qublox_msgs::msg::DistanceMapSlice>::SharedPtr pub_combined_slice_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_esdf_grid_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_static_esdf_pc_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_dynamic_esdf_pc_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_combined_esdf_pc_;
+  rclcpp::Publisher<qublox_msgs::msg::VoxelBlockLayer>::SharedPtr pub_dynamic_occ_layer_;
+  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_depth_overlay_;
   rclcpp::Publisher<qublox_msgs::msg::Mesh>::SharedPtr pub_mesh_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_mesh_marker_;
 

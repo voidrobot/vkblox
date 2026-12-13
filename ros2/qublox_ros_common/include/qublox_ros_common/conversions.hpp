@@ -11,8 +11,10 @@
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <qublox_msgs/msg/distance_map_slice.hpp>
 #include <qublox_msgs/msg/mesh.hpp>
+#include <qublox_msgs/msg/voxel_block_layer.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
 #include <std_msgs/msg/header.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
@@ -52,5 +54,27 @@ qublox_msgs::msg::Mesh mesh_blocks_to_ros(
 visualization_msgs::msg::Marker mesh_to_marker(
     const io::TriangleMesh& mesh,
     const std_msgs::msg::Header& header);
+
+sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
+    const EsdfSlice2D& slice,
+    const std_msgs::msg::Header& header,
+    float slice_height_m = 0.25f);
+
+visualization_msgs::msg::Marker dynamic_voxels_to_marker(
+    const std::vector<Vec3f>& points,
+    float voxel_size_m,
+    const std_msgs::msg::Header& header);
+
+qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
+    const std::vector<Vec3f>& points,
+    float voxel_size_m,
+    float block_size_m,
+    const std_msgs::msg::Header& header);
+
+sensor_msgs::msg::Image depth_mask_overlay_to_ros(
+    const DepthImage& depth,
+    const MaskImage* mask,
+    const std_msgs::msg::Header& header,
+    float max_depth_m = 7.0f);
 
 }  // namespace qublox::ros

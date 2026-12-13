@@ -19,12 +19,14 @@ void QubloxCostmapLayer::onInitialize() {
   declareParameter("max_obstacle_distance", rclcpp::ParameterValue(max_obstacle_distance_));
   declareParameter("inflation_distance", rclcpp::ParameterValue(inflation_distance_));
   declareParameter("cost_scaling_factor", rclcpp::ParameterValue(cost_scaling_factor_));
+  declareParameter("convert_to_binary_costmap", rclcpp::ParameterValue(convert_to_binary_costmap_));
 
   node->get_parameter(name_ + ".enabled", enabled_);
   node->get_parameter(name_ + ".qublox_map_slice_topic", slice_topic_);
   node->get_parameter(name_ + ".max_obstacle_distance", max_obstacle_distance_);
   node->get_parameter(name_ + ".inflation_distance", inflation_distance_);
   node->get_parameter(name_ + ".cost_scaling_factor", cost_scaling_factor_);
+  node->get_parameter(name_ + ".convert_to_binary_costmap", convert_to_binary_costmap_);
 
   sub_slice_ = node->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
       slice_topic_, rclcpp::SensorDataQoS(),
@@ -105,7 +107,7 @@ void QubloxCostmapLayer::updateCosts(
       uint8_t cost = nav2_costmap_2d::FREE_SPACE;
       if (dist <= 0.0f) {
         cost = nav2_costmap_2d::LETHAL_OBSTACLE;
-      } else if (dist < max_obstacle_distance_) {
+      } else if (!convert_to_binary_costmap_ && dist < max_obstacle_distance_) {
         if (dist <= inflation_distance_) {
           const double factor = std::exp(-cost_scaling_factor_ * dist);
           cost = static_cast<uint8_t>(std::clamp(
@@ -116,10 +118,7 @@ void QubloxCostmapLayer::updateCosts(
         }
       }
 
-      const uint8_t cur = master_grid.getCost(static_cast<unsigned int>(i), static_cast<unsigned int>(j));
-      if (cur == nav2_costmap_2d::NO_INFORMATION || cost > cur) {
-        master_grid.setCost(static_cast<unsigned int>(i), static_cast<unsigned int>(j), cost);
-      }
+      master_grid.setCost(static_cast<unsigned int>(i), static_cast<unsigned int>(j), cost);
     }
   }
 }

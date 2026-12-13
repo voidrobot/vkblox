@@ -1,11 +1,15 @@
 #pragma once
 
 #include <OgreManualObject.h>
+#include <OgreMaterial.h>
 #include <OgreSceneNode.h>
 #include <qublox_msgs/msg/mesh.hpp>
 #include <rviz_common/message_filter_display.hpp>
+#include <rviz_common/properties/bool_property.hpp>
+#include <rviz_common/properties/float_property.hpp>
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 
 namespace qublox::rviz {
@@ -30,7 +34,7 @@ class QubloxMeshDisplay : public rviz_common::MessageFilterDisplay<qublox_msgs::
   Q_OBJECT
 
  public:
-  QubloxMeshDisplay() = default;
+  QubloxMeshDisplay();
   ~QubloxMeshDisplay() override;
 
  protected:
@@ -38,9 +42,21 @@ class QubloxMeshDisplay : public rviz_common::MessageFilterDisplay<qublox_msgs::
   void reset() override;
   void processMessage(qublox_msgs::msg::Mesh::ConstSharedPtr msg) override;
 
+ private Q_SLOTS:
+  void updateCeilingOptions();
+
  private:
   void clear_all_blocks();
+  void ensure_material();
+  void rebuild_block_object(const BlockKey& key, const qublox_msgs::msg::MeshBlock& block);
+
+  rviz_common::properties::BoolProperty* cut_ceiling_property_ = nullptr;
+  rviz_common::properties::FloatProperty* ceiling_height_property_ = nullptr;
+
+  std::string material_name_;
+  Ogre::MaterialPtr material_;
   std::unordered_map<BlockKey, Ogre::ManualObject*, BlockKeyHash> block_objects_;
+  std::unordered_map<BlockKey, qublox_msgs::msg::MeshBlock, BlockKeyHash> block_cache_;
 };
 
 }  // namespace qublox::rviz

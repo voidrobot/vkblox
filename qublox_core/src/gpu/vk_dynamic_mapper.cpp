@@ -350,4 +350,38 @@ size_t VulkanDynamicLayer::count_high_confidence_freespace_voxels(
   return count;
 }
 
+void VulkanDynamicLayer::extract_dynamic_occupied_points(
+    const VulkanTsdfMapper& mapper,
+    std::vector<Vec3f>& out_points) const {
+  out_points.clear();
+  // Read only currently visible blocks (where dynamic occupancy is actively updated)
+  // using a single block memcpy into stack RAM to avoid slow uncached PCIe reads.
+  const uint32_t vis_count = mapper.last_visible_count();
+  if (vis_count == 0u) {
+    return;
+  }
+  const auto* vis_slots = static_cast<const uint32_t*>(mapper.visible_slots_buffer().mapped);
+  const auto* occ = static_cast<const float*>(buf_occ_pool_.mapped);
+  const float vs = mapper.config().voxel_size_m;
+  float block_buf[kVoxelsPerBlock];
+  for (uint32_t vi = 0u; vi < vis_count; ++vi) {
+    const uint32_t slot = vis_slots[vi];
+    if (slot >= max_blocks_) continue;
+    const Index3D bidx = mapper.block_index_for_slot(slot);
+    std::memcpy(block_buf, occ + static_cast<size_t>(slot) * kVoxelsPerBlock, sizeof(block_buf));
+    for (int i = 0; i < kVoxelsPerBlock; ++i) {
+      if (block_buf[i] > 0.0f) {
+        const int lx = i >> 6;
+        const int ly = (i >> 3) & 7;
+        const int lz = i & 7;
+        out_points.push_back(Vec3f{
+            (static_cast<float>(bidx.x * kVoxelsPerSide + lx) + 0.5f) * vs,
+            (static_cast<float>(bidx.y * kVoxelsPerSide + ly) + 0.5f) * vs,
+            (static_cast<float>(bidx.z * kVoxelsPerSide + lz) + 0.5f) * vs,
+        });
+      }
+    }
+  }
+}
+
 }  // namespace qublox::gpu

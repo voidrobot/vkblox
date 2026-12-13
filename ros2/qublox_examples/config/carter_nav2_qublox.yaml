@@ -1,10 +1,11 @@
-# Derived from Isaac ROS nvblox_examples_bringup/config/navigation/carter_nav2.yaml
+# Derived from carter_nav2_baseline.yaml with identical tuned Nav2/MPPI/Smac parameters.
 # Costmap plugin swapped from nvblox::nav2::NvbloxCostmapLayer to qublox::nav2::QubloxCostmapLayer.
 bt_navigator:
   ros__parameters:
     use_sim_time: True
     global_frame: map
     robot_base_frame: base_link
+    odom_topic: "/chassis/odom"
     bt_loop_duration: 10
     default_server_timeout: 20
     navigators: ['navigate_to_pose', 'navigate_through_poses']
@@ -41,7 +42,8 @@ collision_monitor:
 controller_server:
   ros__parameters:
     use_sim_time: True
-    controller_frequency: 10.0
+    controller_frequency: 20.0
+    odom_topic: "/chassis/odom"
     progress_checker_plugin: "progress_checker"
     goal_checker_plugins: ["stopped_goal_checker"]
     controller_plugins: ["FollowPath"]
@@ -58,22 +60,25 @@ controller_server:
       yaw_goal_tolerance: 0.25
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
-      time_steps: 56
-      model_dt: 0.1
-      batch_size: 2000
-      vx_std: 0.2
-      wz_std: 0.4
-      vx_max: 0.5
-      vx_min: -0.35
-      wz_max: 1.9
+      time_steps: 50
+      model_dt: 0.05
+      batch_size: 1500
+      vx_std: 0.25
+      wz_std: 0.35
+      vx_max: 0.85
+      vx_min: 0.0
+      wz_max: 1.2
+      ax_max: 3.0
+      ax_min: -3.0
+      az_max: 3.0
       iteration_count: 1
-      prune_distance: 1.7
+      prune_distance: 2.0
       transform_tolerance: 0.1
       temperature: 0.3
       gamma: 0.015
       motion_model: "DiffDrive"
+      open_loop: true
       visualize: false
-      reset_period: 1.0 # (only in Humble)
       regenerate_noises: false
       TrajectoryVisualizer:
         trajectory_step: 5
@@ -101,41 +106,37 @@ controller_server:
       ObstaclesCritic:
         enabled: true
         cost_power: 1
-        repulsion_weight: 4.0
-        critical_weight: 20.0
-        consider_footprint: True
+        repulsion_weight: 2.5
+        critical_weight: 25.0
+        consider_footprint: true
         collision_cost: 10000.0
-        collision_margin_distance: 0.1
+        collision_margin_distance: 0.15
         near_goal_distance: 0.5
-        inflation_radius: 0.8 # (only in Humble)
-        cost_scaling_factor: 10.0 # (only in Humble)
+        inflation_radius: 0.70
+        cost_scaling_factor: 5.0
       PathAlignCritic:
         enabled: true
         cost_power: 1
         cost_weight: 14.0
         max_path_occupancy_ratio: 0.05
-        trajectory_point_step: 3
+        trajectory_point_step: 4
         threshold_to_consider: 0.5
         offset_from_furthest: 20
         use_path_orientations: false
       PathFollowCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 5.0
-        offset_from_furthest: 5
+        cost_weight: 8.0
+        offset_from_furthest: 10
         threshold_to_consider: 1.4
       PathAngleCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 2.0
+        cost_weight: 4.0
         offset_from_furthest: 4
         threshold_to_consider: 0.5
-        max_angle_to_furthest: 1.0
+        max_angle_to_furthest: 0.785
         mode: 0
-        # TwirlingCritic:
-        #   enabled: true
-        #   twirling_cost_power: 1
-        #   twirling_cost_weight: 10.0
 docking_server:
   ros__parameters:
     base_frame: "base_link"
@@ -169,12 +170,13 @@ local_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: True
-        cost_scaling_factor: 10.0
-        inflation_radius: 0.8
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.70
       qublox_layer:
         plugin: "qublox::nav2::QubloxCostmapLayer"
         enabled: True
         qublox_map_slice_topic: "/qublox_node/combined_map_slice"
+        convert_to_binary_costmap: True
         max_obstacle_distance: 1.0
         inflation_distance: 0.5
         cost_scaling_factor: 5.0
@@ -201,12 +203,13 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: True
-        cost_scaling_factor: 10.0
-        inflation_radius: 0.8
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.70
       qublox_layer:
         plugin: "qublox::nav2::QubloxCostmapLayer"
         enabled: True
         qublox_map_slice_topic: "/qublox_node/combined_map_slice"
+        convert_to_binary_costmap: True
         max_obstacle_distance: 1.0
         inflation_distance: 0.5
         cost_scaling_factor: 5.0
@@ -237,12 +240,12 @@ planner_server:
       max_iterations: 1000000 # maximum total iterations to search for before failing (in case unreachable), set to -1 to disable
       max_on_approach_iterations: 1000 # Maximum number of iterations after within tolerances to continue to try to find exact solution
       max_planning_time: 5.0 # max time in s for planner to plan, smooth
-      motion_model_for_search: "REEDS_SHEPP" # Hybrid-A* Dubin, Redds-Shepp
+      motion_model_for_search: "DUBIN" # Forward-only Hybrid-A* (front camera qublox must face travel direction)
       angle_quantization_bins: 72 # Number of angle bins for search
       analytic_expansion_ratio: 3.5 # The ratio to attempt analytic expansions during search for final approach.
       analytic_expansion_max_length: 1.5 # For Hybrid/Lattice nodes: The maximum length of the analytic expansion to be considered valid to prevent unsafe shortcutting
       minimum_turning_radius: 0.20 # minimum turning radius in m of path / vehicle
-      reverse_penalty: 2.0 # Penalty to apply if motion is reversing, must be => 1
+      reverse_penalty: 5.0 # Strongly prefer turning and driving forward over slow reversing
       change_penalty: 0.0 # Penalty to apply if motion is changing directions (L to R), must be >= 0
       non_straight_penalty: 1.2 # Penalty to apply if motion is non-straight, must be => 1
       cost_penalty: 3.0 # Penalty to apply to higher cost areas when adding into the obstacle map dynamic programming distance expansion heuristic. This drives the robot more towards the center of passages. A value between 1.3 - 3.5 is reasonable.
@@ -313,10 +316,11 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [0.7, 0.0, 1.0]
-    min_velocity: [-0.7, 0.0, -1.0]
-    max_accel: [2.5, 0.0, 3.2]
-    max_decel: [-2.5, 0.0, -3.2]
+    odom_topic: "/chassis/odom"
+    max_velocity: [0.9, 0.0, 1.2]
+    min_velocity: [-0.1, 0.0, -1.2]
+    max_accel: [2.5, 0.0, 2.5]
+    max_decel: [-2.5, 0.0, -2.5]
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0

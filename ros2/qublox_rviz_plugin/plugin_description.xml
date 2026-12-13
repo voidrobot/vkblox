@@ -5,4 +5,10 @@
     <description>Displays qublox_msgs/Mesh 3D triangle meshes in RViz2.</description>
     <message_type>qublox_msgs/msg/Mesh</message_type>
   </class>
+  <class name="qublox_rviz_plugin/QubloxVoxelBlockLayer"
+         type="qublox::rviz::QubloxVoxelBlockLayerDisplay"
+         base_class_type="rviz_common::Display">
+    <description>Displays qublox_msgs/VoxelBlockLayer 3D voxel cubes in RViz2.</description>
+    <message_type>qublox_msgs/msg/VoxelBlockLayer</message_type>
+  </class>
 </library>

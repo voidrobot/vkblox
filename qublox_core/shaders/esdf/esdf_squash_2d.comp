@@ -107,7 +107,7 @@ void main() {
 
       if (dyn_occ) {
         any_site = true;
-      } else if (static_obs && tv.x <= 0.0 && abs(tv.x) <= pc.max_site_distance_m) {
+      } else if (static_obs && abs(tv.x) <= pc.max_site_distance_m) {
         bool hc_free = (pc.use_dynamic != 0u) &&
                        (freespace_voxels[gidx].w != 0u && freespace_voxels[gidx].z != 0u);
         if (!hc_free) {

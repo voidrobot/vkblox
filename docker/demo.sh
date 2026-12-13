@@ -131,10 +131,10 @@ cmd_qublox() {
 
   local remote_pid=""
   cleanup() {
-    if [[ -n "${remote_pid}" ]]; then
+    if [[ -n "${remote_pid:-}" ]]; then
       kill "${remote_pid}" 2>/dev/null || true
     fi
-    if [[ -n "${target_host}" ]]; then
+    if [[ -n "${target_host:-}" ]]; then
       ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
         "pkill -f 'qublox_node|isaac_sim_qublox_target.launch.py|front_cam_rgb_to_optical_tf' 2>/dev/null || true" \
         >/dev/null 2>&1 || true
@@ -143,14 +143,17 @@ cmd_qublox() {
   trap cleanup EXIT INT TERM
 
   if [[ -n "${target_host}" ]]; then
-    echo "[demo] Starting qublox_node on target '${target_host}' (${remote_root})..."
+    export QUBLOX_DDS_PROFILE="${QUBLOX_DDS_PROFILE:-fastdds_udp.xml}"
+    echo "[demo] Starting qublox_node on target '${target_host}' (${remote_root}, DDS=${QUBLOX_DDS_PROFILE})..."
     ssh -tt -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
       "source /opt/ros/jazzy/setup.bash && \
        source ${remote_root}/install_ros2/setup.bash && \
-       export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/qublox_examples/share/qublox_examples/config/fastdds_udp.xml && \
+       export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/qublox_examples/share/qublox_examples/config/${QUBLOX_DDS_PROFILE} && \
        ros2 launch qublox_examples isaac_sim_qublox_target.launch.py" &
     remote_pid=$!
     sleep 2
+  else
+    export QUBLOX_DDS_PROFILE="${QUBLOX_DDS_PROFILE:-fastdds_local.xml}"
   fi
 
   echo "[demo] Starting host Nav2 + semantic mask + RViz2 in Docker service '${service}'..."
@@ -160,7 +163,6 @@ cmd_qublox() {
     colcon --log-base /tmp/log_qublox build \
       --base-paths /workspace/qublox \
       --build-base /tmp/build_qublox --install-base /tmp/install_qublox \
-      --packages-skip qublox_rviz_plugin \
       --cmake-args -DCMAKE_BUILD_TYPE=Release
     source /tmp/install_qublox/setup.bash
     exec ros2 launch qublox_examples isaac_sim_qublox_host.launch.py \

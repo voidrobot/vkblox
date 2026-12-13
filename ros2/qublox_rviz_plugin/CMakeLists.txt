@@ -13,7 +13,9 @@ find_package(pluginlib REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   include/qublox_rviz_plugin/qublox_mesh_display.hpp
+  include/qublox_rviz_plugin/qublox_voxel_block_layer_display.hpp
   src/qublox_mesh_display.cpp
+  src/qublox_voxel_block_layer_display.cpp
 )
 
 target_include_directories(${PROJECT_NAME}

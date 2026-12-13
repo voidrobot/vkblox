@@ -56,7 +56,7 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-  auto sensor_qos = rclcpp::SensorDataQoS();
+  auto sensor_qos = rclcpp::SensorDataQoS().keep_last(1);
   sub_cam_info_ = this->create_subscription<sensor_msgs::msg::CameraInfo>(
       "camera_0/depth/camera_info", sensor_qos,
       std::bind(&QubloxNode::on_camera_info, this, std::placeholders::_1));
@@ -76,6 +76,16 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       this->create_publisher<qublox_msgs::msg::DistanceMapSlice>("~/combined_map_slice", 10);
   pub_esdf_grid_ =
       this->create_publisher<nav_msgs::msg::OccupancyGrid>("~/esdf_map_grid", 10);
+  pub_static_esdf_pc_ =
+      this->create_publisher<sensor_msgs::msg::PointCloud2>("~/static_esdf_pointcloud", 10);
+  pub_dynamic_esdf_pc_ =
+      this->create_publisher<sensor_msgs::msg::PointCloud2>("~/dynamic_esdf_pointcloud", 10);
+  pub_combined_esdf_pc_ =
+      this->create_publisher<sensor_msgs::msg::PointCloud2>("~/combined_esdf_pointcloud", 10);
+  pub_dynamic_occ_layer_ =
+      this->create_publisher<qublox_msgs::msg::VoxelBlockLayer>("~/dynamic_occupancy_layer", 10);
+  pub_depth_overlay_ =
+      this->create_publisher<sensor_msgs::msg::Image>("~/dynamic_depth_frame_overlay", 10);
   pub_mesh_ = this->create_publisher<qublox_msgs::msg::Mesh>("~/mesh", 10);
   pub_mesh_marker_ = this->create_publisher<visualization_msgs::msg::Marker>("~/mesh_marker", 10);
 
@@ -167,7 +177,11 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 
   if (is_dynamic) {
     dyn_layer_->integrate_dynamic_occupancy(*mapper_, true);
-    dyn_layer_->decay_dynamic_occupancy(*mapper_);
+  }
+
+  if (pub_depth_overlay_->get_subscription_count() > 0u) {
+    pub_depth_overlay_->publish(
+        depth_mask_overlay_to_ros(depth, mask_ptr, msg->header, max_integration_distance_m_));
   }
 
   ++integrated_frames_;
@@ -191,34 +205,60 @@ void QubloxNode::on_esdf_timer() {
   header.frame_id = global_frame_;
 
   const bool use_dyn = (mapping_type_ == "dynamic");
+  if (use_dyn) {
+    dyn_layer_->decay_dynamic_occupancy(*mapper_);
+  }
+  EsdfSlice2D combined_slice{};
   if (esdf_mode_ == "3d") {
     if (use_dyn) {
       dyn_layer_->compute_combined_esdf_3d(*mapper_, *esdf_int_, ecfg, 12u);
     } else {
       esdf_int_->compute_esdf_3d(*mapper_, ecfg, 12u);
     }
-    const auto slice = esdf_int_->extract_slice_2d(*mapper_, ecfg);
-    auto msg = slice_to_ros(slice, header, esdf_slice_height_);
+    combined_slice = esdf_int_->extract_slice_2d(*mapper_, ecfg);
+    auto msg = slice_to_ros(combined_slice, header, esdf_slice_height_);
     pub_static_slice_->publish(msg);
     pub_combined_slice_->publish(msg);
-    if (pub_esdf_grid_->get_subscription_count() > 0u) {
-      pub_esdf_grid_->publish(slice_to_occupancy_grid(slice, header, esdf_slice_height_));
-    }
   } else {
-    const auto static_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
-    pub_static_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
     if (use_dyn) {
-      const auto comb_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, true);
-      pub_combined_slice_->publish(slice_to_ros(comb_slice, header, esdf_slice_height_));
-      if (pub_esdf_grid_->get_subscription_count() > 0u) {
-        pub_esdf_grid_->publish(slice_to_occupancy_grid(comb_slice, header, esdf_slice_height_));
+      if (pub_static_slice_->get_subscription_count() > 0u ||
+          pub_static_esdf_pc_->get_subscription_count() > 0u) {
+        const auto static_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
+        if (pub_static_slice_->get_subscription_count() > 0u) {
+          pub_static_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
+        }
+        if (pub_static_esdf_pc_->get_subscription_count() > 0u) {
+          pub_static_esdf_pc_->publish(
+              slice_to_pointcloud2(static_slice, header, esdf_slice_height_));
+        }
       }
+      combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, true);
+      pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
     } else {
-      pub_combined_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
-      if (pub_esdf_grid_->get_subscription_count() > 0u) {
-        pub_esdf_grid_->publish(slice_to_occupancy_grid(static_slice, header, esdf_slice_height_));
+      combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
+      if (pub_static_slice_->get_subscription_count() > 0u) {
+        pub_static_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
       }
+      if (pub_static_esdf_pc_->get_subscription_count() > 0u) {
+        pub_static_esdf_pc_->publish(
+            slice_to_pointcloud2(combined_slice, header, esdf_slice_height_));
+      }
+      pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
     }
+  }
+
+  if (pub_esdf_grid_->get_subscription_count() > 0u) {
+    pub_esdf_grid_->publish(slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_));
+  }
+  if (pub_combined_esdf_pc_->get_subscription_count() > 0u) {
+    pub_combined_esdf_pc_->publish(
+        slice_to_pointcloud2(combined_slice, header, esdf_slice_height_));
+  }
+  if (use_dyn && pub_dynamic_occ_layer_->get_subscription_count() > 0u) {
+    std::vector<Vec3f> dyn_pts;
+    dyn_layer_->extract_dynamic_occupied_points(*mapper_, dyn_pts);
+    pub_dynamic_occ_layer_->publish(dynamic_voxels_to_layer(
+        dyn_pts, voxel_size_, block_size_from_voxel_size(voxel_size_), header));
   }
 }
 

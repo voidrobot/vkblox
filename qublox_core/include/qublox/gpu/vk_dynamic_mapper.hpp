@@ -72,6 +72,11 @@ class VulkanDynamicLayer {
   size_t count_dynamic_occupied_voxels(const VulkanTsdfMapper& mapper) const;
   size_t count_high_confidence_freespace_voxels(const VulkanTsdfMapper& mapper) const;
 
+  // Extracts world-space centers of currently occupied dynamic voxels (log_odds > 0).
+  void extract_dynamic_occupied_points(
+      const VulkanTsdfMapper& mapper,
+      std::vector<Vec3f>& out_points) const;
+
  private:
   const vk::VulkanContext& ctx_;
   uint32_t max_blocks_ = 8192u;

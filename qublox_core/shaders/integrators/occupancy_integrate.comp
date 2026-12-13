@@ -101,10 +101,11 @@ void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
   float delta = 0.0;
 
   if (pc.mask_only != 0u) {
-    // Dynamic layer: masked surface band -> occupied; non-masked ray in front -> free.
-    if (masked && abs(sdf) <= trunc_dist) {
+    // Dynamic layer (aligned with upstream nvblox):
+    // Only voxels on/just behind masked depth surface become occupied; free space in front is cleared.
+    if (masked && sdf <= 0.0 && sdf >= -trunc_dist * 0.5) {
       delta = pc.occupied_log_odds;
-    } else if (!masked && sdf > trunc_dist * 0.5) {
+    } else if (sdf > voxel_size) {
       delta = pc.free_log_odds;
     } else {
       return;

@@ -28,7 +28,7 @@ def generate_launch_description():
     nav2_bringup_dir = get_package_share_directory("nav2_bringup")
 
     nav_params_path = os.path.join(qublox_examples_dir, "config", "carter_nav2_qublox.yaml")
-    rviz_config_path = os.path.join(qublox_examples_dir, "rviz", "quickstart.rviz")
+    rviz_config_path = os.path.join(qublox_examples_dir, "rviz", "isaac_sim_qublox.rviz")
     target_launch_path = os.path.join(
         qublox_examples_dir, "launch", "isaac_sim_qublox_target.launch.py"
     )
@@ -80,6 +80,7 @@ def generate_launch_description():
             executable="rviz2",
             name="rviz2",
             arguments=["-d", rviz_config_path],
+            parameters=[{"use_sim_time": use_sim_time}],
             output="screen",
             condition=IfCondition(rviz),
         ),
