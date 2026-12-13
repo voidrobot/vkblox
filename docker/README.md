@@ -71,15 +71,29 @@ NVIDIA RTX GPU(Linux 드라이버 `595.58.03+`)와 `nvidia-container-toolkit`이
 docker compose -f docker/compose.yaml --profile isaac-ros build isaac-ros
 docker compose -f docker/compose.yaml --profile sim pull isaac-sim
 
-# 2) Isaac Sim 6.2.0 기동 (Warehouse + 보행자 씬 로드, ROS 2 Jazzy Bridge 활성화)
-xhost +local:docker
-docker compose -f docker/compose.yaml --profile sim run --rm isaac-sim
+# 2) 터미널 1: Isaac Sim 6.2.0 기동 (Nova Carter Warehouse + 보행자 자동 로드·재생)
+export DISPLAY=:0   # 호스트 활성 DISPLAY 번호 확인: ls /tmp/.X11-unix/
+./docker/demo.sh sim
 
-# 3) 별도 터미널에서 원본 isaac_ros_nvblox 또는 qublox Nav2 실행
-docker compose -f docker/compose.yaml --profile isaac-ros run --rm isaac-ros
+# 3A) 터미널 2 (Baseline): 원본 NVIDIA isaac_ros_nvblox + Nav2 + RViz2 실행
+./docker/demo.sh baseline
+
+# 3B) 터미널 2 (qublox 타겟 보드 연동): 타겟 보드 qublox_node 자동 기동 + 호스트 Nav2/RViz2 실행
+# (사전에 타겟 보드에 최신 qublox/를 동기화·빌드해 두어야 한다)
+./docker/demo.sh qublox --target <ssh-host>
+
+# 3C) 터미널 2 (qublox 호스트 단독 시험, 타겟 보드 없이)
+./docker/demo.sh qublox --local
+
+# 종료 및 컨테이너 정리
+./docker/demo.sh down
 ```
 
 - `isaac-sim`, `isaac-ros`, `dev` 컨테이너는 모두 `network_mode: host`와 `ros2/qublox_examples/config/fastdds_udp.xml`을 공유하므로, 호스트 내부 컨테이너 간 및 LAN으로 연결된 타겟 보드(`qublox_node`)와 동일한 `ROS_DOMAIN_ID`(기본값 `0`)로 즉시 통신한다.
+- Baseline과 `qublox` 런치 파일은 [ros2/qublox_examples/launch/](../ros2/qublox_examples/launch/)에 쌍으로 배치되어 있다:
+  - `isaac_sim_nvblox_baseline.launch.py`: 원본 `nvblox_examples_bringup` 기준선 (`mode:=people_segmentation`, `num_cameras:=1`, `navigation:=True`)
+  - `isaac_sim_qublox_target.launch.py`: 타겟 보드(또는 로컬) `qublox_node` (`mapping_type:=dynamic`, 사람 마스크 입력 포함)
+  - `isaac_sim_qublox_host.launch.py`: 호스트 Nav2(`qublox::nav2::QubloxCostmapLayer`) + `semantic_label_conversion` + RViz2
 
 ---
 
@@ -88,8 +102,8 @@ docker compose -f docker/compose.yaml --profile isaac-ros run --rm isaac-ros
 개발·테스트가 끝난 뒤 관련 컨테이너, 이미지, 빌드 캐시를 호스트에서 완전히 제거하려면 아래 명령을 실행한다.
 
 ```bash
-# 1) 실행 중인 컨테이너 정리
-docker compose -f docker/compose.yaml --profile isaac-ros --profile sim down --remove-orphans
+# 1) 실행 중인 컨테이너 및 캐시 볼륨 정리
+docker compose -f docker/compose.yaml --profile isaac-ros --profile sim down -v --remove-orphans
 
 # 2) 본 환경 이미지 소각
 docker rmi qublox-dev:jazzy qublox-isaac-ros:jazzy nvcr.io/nvidia/isaac-sim:6.2.0 2>/dev/null || true

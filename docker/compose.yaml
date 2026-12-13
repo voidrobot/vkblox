@@ -28,6 +28,7 @@ services:
       - ..:/workspace/qublox:rw
       - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}:/root/.nv/ComputeCache:rw
     devices:
       - /dev/dri:/dev/dri
     working_dir: /workspace/qublox
@@ -54,6 +55,7 @@ services:
       - ..:/workspace/qublox:rw
       - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}:/root/.nv/ComputeCache:rw
     deploy:
       resources:
         reservations:
@@ -79,8 +81,12 @@ services:
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
     volumes:
+      - ./scripts:/workspace/scripts:ro
       - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/cache:/isaac-sim/.cache:rw
+      - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/kit:/isaac-sim/kit/cache:rw
+      - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/computecache:/isaac-sim/.nv/ComputeCache:rw
     deploy:
       resources:
         reservations:
