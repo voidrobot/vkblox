@@ -21,11 +21,14 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   esdf_slice_height_ =
       static_cast<float>(this->declare_parameter<double>("esdf_slice_height", 0.5));
   update_esdf_rate_hz_ =
-      static_cast<float>(this->declare_parameter<double>("update_esdf_rate_hz", 5.0));
+      static_cast<float>(this->declare_parameter<double>("update_esdf_rate_hz", 10.0));
   update_mesh_rate_hz_ =
-      static_cast<float>(this->declare_parameter<double>("update_mesh_rate_hz", 2.0));
-  decay_radius_m_ = static_cast<float>(this->declare_parameter<double>("decay_radius_m", 0.0));
+      static_cast<float>(this->declare_parameter<double>("update_mesh_rate_hz", 5.0));
+  integrate_color_rate_hz_ =
+      static_cast<float>(this->declare_parameter<double>("integrate_color_rate_hz", 5.0));
+  decay_radius_m_ = static_cast<float>(this->declare_parameter<double>("decay_radius_m", 15.0));
   max_age_frames_ = this->declare_parameter<int>("max_age_frames", 0);
+  input_qos_ = this->declare_parameter<std::string>("input_qos", "DEFAULT");
 
   const int max_blocks = this->declare_parameter<int>("max_blocks", 8192);
 
@@ -56,7 +59,12 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-  auto sensor_qos = rclcpp::SensorDataQoS().keep_last(1);
+  // Matches upstream nvblox_sim.yaml: input_qos="DEFAULT" (RELIABLE) for Isaac Sim,
+  // or "SENSOR_DATA" (BEST_EFFORT) for real cameras; keep_last(1) prevents stale queue buildup.
+  rclcpp::QoS sensor_qos =
+      (input_qos_ == "SENSOR_DATA")
+          ? rclcpp::SensorDataQoS().keep_last(1)
+          : rclcpp::QoS(rclcpp::KeepLast(1)).reliable();
   sub_cam_info_ = this->create_subscription<sensor_msgs::msg::CameraInfo>(
       "camera_0/depth/camera_info", sensor_qos,
       std::bind(&QubloxNode::on_camera_info, this, std::placeholders::_1));
@@ -170,9 +178,16 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 
   mapper_->integrate_depth(depth, cam, T_L_C, mask_ptr);
 
-  if (latest_color_.has_value() &&
+  // Throttle color integration to integrate_color_rate_hz_ (upstream nvblox_base.yaml: 5.0 Hz).
+  if (integrate_color_rate_hz_ > 0.0f && latest_color_.has_value() &&
       latest_color_->width == depth.width && latest_color_->height == depth.height) {
-    mapper_->integrate_color(*latest_color_, depth, cam, T_L_C, mask_ptr);
+    const auto now_tp = std::chrono::steady_clock::now();
+    const double dt_s = std::chrono::duration<double>(now_tp - last_color_integ_time_).count();
+    if (last_color_integ_time_.time_since_epoch().count() == 0 ||
+        dt_s >= (1.0 / static_cast<double>(integrate_color_rate_hz_))) {
+      mapper_->integrate_color(*latest_color_, depth, cam, T_L_C, mask_ptr);
+      last_color_integ_time_ = now_tp;
+    }
   }
 
   if (is_dynamic) {

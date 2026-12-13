@@ -8,16 +8,16 @@
 
 namespace qublox::gpu {
 
-// Default probabilities and timings aligned with upstream nvblox:
-// occupancy_integrator_params.h, occupancy_decay_integrator_params.h, freespace_integrator_params.h.
+// Default probabilities and timings aligned with upstream nvblox
+// (nvblox_segmentation.yaml: free=0.3, occupied=0.9, free_decay=0.55, occ_decay=0.30).
 struct DynamicLayerConfig {
   float free_region_occupancy_probability = 0.3f;
-  float occupied_region_occupancy_probability = 0.7f;
+  float occupied_region_occupancy_probability = 0.9f;
   float min_occupancy_probability = 0.01f;
   float max_occupancy_probability = 0.99f;
 
   float free_region_decay_probability = 0.55f;
-  float occupied_region_decay_probability = 0.4f;
+  float occupied_region_decay_probability = 0.30f;
 
   float max_tsdf_distance_for_occupancy_m = 0.15f;
   uint32_t min_duration_since_occupied_for_freespace_ms = 1000u;

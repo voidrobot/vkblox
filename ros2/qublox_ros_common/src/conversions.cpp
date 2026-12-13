@@ -410,10 +410,11 @@ qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
     blk.centers[i].x = points[i].x;
     blk.centers[i].y = points[i].y;
     blk.centers[i].z = points[i].z;
-    blk.colors[i].r = 0.20f;
-    blk.colors[i].g = 0.95f;
-    blk.colors[i].b = 0.25f;
-    blk.colors[i].a = 0.90f;
+    // Matches upstream isaac_ros_nvblox layer_publishing.cpp occupancyVoxelToRgb(): red (1, 0, 0, 1).
+    blk.colors[i].r = 1.0f;
+    blk.colors[i].g = 0.0f;
+    blk.colors[i].b = 0.0f;
+    blk.colors[i].a = 1.0f;
   }
   msg.blocks.push_back(std::move(blk));
   return msg;

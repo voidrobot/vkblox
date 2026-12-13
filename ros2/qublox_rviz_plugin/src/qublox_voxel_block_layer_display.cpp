@@ -75,7 +75,7 @@ void QubloxVoxelBlockLayerDisplay::rebuild_cloud() {
         const auto& c = blk.colors[i];
         pt.color = Ogre::ColourValue(c.r, c.g, c.b, c.a);
       } else {
-        pt.color = Ogre::ColourValue(0.15f, 0.95f, 0.25f, 0.9f);
+        pt.color = Ogre::ColourValue(1.0f, 0.0f, 0.0f, 1.0f);
       }
       pts.push_back(pt);
     }

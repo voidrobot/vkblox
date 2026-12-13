@@ -19,6 +19,7 @@
 #include <tf2_ros/transform_listener.h>
 #include <visualization_msgs/msg/marker.hpp>
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -52,10 +53,13 @@ class QubloxNode : public rclcpp::Node {
   float esdf_slice_min_height_ = 0.0f;
   float esdf_slice_max_height_ = 1.0f;
   float esdf_slice_height_ = 0.5f;
-  float update_esdf_rate_hz_ = 5.0f;
-  float update_mesh_rate_hz_ = 2.0f;
-  float decay_radius_m_ = 0.0f;
+  float integrate_color_rate_hz_ = 5.0f;
+  float update_esdf_rate_hz_ = 10.0f;
+  float update_mesh_rate_hz_ = 5.0f;
+  float decay_radius_m_ = 15.0f;
   int max_age_frames_ = 0;
+  std::string input_qos_ = "DEFAULT";
+  std::chrono::steady_clock::time_point last_color_integ_time_{};
 
   // Vulkan core components
   std::mutex gpu_mutex_;
