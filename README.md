@@ -109,7 +109,16 @@ colcon build --base-paths . --cmake-args -DCMAKE_BUILD_TYPE=Release
 # colcon build --base-paths . --packages-skip qublox_nav2 --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-### 5.3. Arduino VENTUNO Q (`Adreno A623`) 실측 성능 요약
+### 5.3. Docker 기반 개발·테스트·시뮬레이션 환경
+
+호스트에 네이티브 ROS 2를 설치하지 않고 빌드·단위 테스트·RViz2/Nav2 연동·원본 `isaac_ros_nvblox` 대조 및 Isaac Sim 6.2.0 시뮬레이션을 재현하려면 [`docker/README.md`](docker/README.md)의 표준 Docker 구성을 사용한다.
+
+```bash
+docker compose -f docker/compose.yaml build dev
+docker compose -f docker/compose.yaml run --rm dev
+```
+
+### 5.4. Arduino VENTUNO Q (`Adreno A623`) 실측 성능 요약
 
 | 항목 | 실측치 (`640×480`, `5 cm` 복셀, `1,988` 블록) |
 | :--- | :---: |

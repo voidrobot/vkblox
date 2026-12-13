@@ -1,0 +1,90 @@
+# Host-independent Docker Compose stack for qublox development, Nav2/RViz2,
+# Isaac ROS nvblox A/B comparison, and Isaac Sim 6.2.0 simulation.
+#
+# Quick commands (run from qublox/ or pass -f qublox/docker/compose.yaml):
+#   Build dev image          : docker compose build dev
+#   Interactive dev shell    : docker compose run --rm dev
+#   Build Isaac ROS ref      : docker compose --profile isaac-ros build isaac-ros
+#   Launch Isaac Sim 6.2.0   : docker compose --profile sim up isaac-sim
+#   Full teardown & purge    : see docker/README.md
+
+services:
+  dev:
+    image: qublox-dev:jazzy
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+    network_mode: host
+    ipc: host
+    stdin_open: true
+    tty: true
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - QT_X11_NO_MITSHM=1
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/fastdds_udp.xml
+    volumes:
+      - ..:/workspace/qublox:rw
+      - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    devices:
+      - /dev/dri:/dev/dri
+    working_dir: /workspace/qublox
+
+  isaac-ros:
+    profiles: ["isaac-ros"]
+    image: qublox-isaac-ros:jazzy
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: isaac-ros
+    network_mode: host
+    ipc: host
+    stdin_open: true
+    tty: true
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - QT_X11_NO_MITSHM=1
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/fastdds_udp.xml
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    volumes:
+      - ..:/workspace/qublox:rw
+      - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    working_dir: /workspace/qublox
+
+  isaac-sim:
+    profiles: ["sim"]
+    image: nvcr.io/nvidia/isaac-sim:6.2.0
+    network_mode: host
+    ipc: host
+    stdin_open: true
+    tty: true
+    environment:
+      - ACCEPT_EULA=Y
+      - PRIVACY_CONSENT=Y
+      - DISPLAY=${DISPLAY:-:0}
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/fastdds_udp.xml
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    volumes:
+      - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
