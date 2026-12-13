@@ -10,6 +10,7 @@ find_package(qublox_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
@@ -33,6 +34,7 @@ ament_target_dependencies(${PROJECT_NAME}
     rclcpp
     sensor_msgs
     geometry_msgs
+    nav_msgs
     visualization_msgs
 )
 
@@ -48,7 +50,7 @@ install(DIRECTORY include/
 )
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(qublox_core qublox_msgs rclcpp sensor_msgs geometry_msgs visualization_msgs)
+ament_export_dependencies(qublox_core qublox_msgs rclcpp sensor_msgs geometry_msgs nav_msgs visualization_msgs)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

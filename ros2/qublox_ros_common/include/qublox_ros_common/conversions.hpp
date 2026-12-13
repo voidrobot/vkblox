@@ -8,6 +8,7 @@
 #include "qublox/sensors/image.hpp"
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <nav_msgs/msg/occupancy_grid.hpp>
 #include <qublox_msgs/msg/distance_map_slice.hpp>
 #include <qublox_msgs/msg/mesh.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
@@ -29,6 +30,12 @@ qublox_msgs::msg::DistanceMapSlice slice_to_ros(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
     float slice_height_m = 0.0f);
+
+nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
+    const EsdfSlice2D& slice,
+    const std_msgs::msg::Header& header,
+    float slice_height_m = 0.0f,
+    float max_cost_distance_m = 1.0f);
 
 qublox_msgs::msg::Mesh mesh_to_ros(
     const io::TriangleMesh& mesh,

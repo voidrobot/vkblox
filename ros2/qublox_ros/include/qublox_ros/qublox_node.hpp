@@ -6,6 +6,7 @@
 #include "qublox/vulkan/vk_context.hpp"
 #include "qublox_ros_common/conversions.hpp"
 
+#include <nav_msgs/msg/occupancy_grid.hpp>
 #include <qublox_msgs/msg/distance_map_slice.hpp>
 #include <qublox_msgs/msg/mesh.hpp>
 #include <qublox_msgs/srv/file_path.hpp>
@@ -79,6 +80,7 @@ class QubloxNode : public rclcpp::Node {
 
   rclcpp::Publisher<qublox_msgs::msg::DistanceMapSlice>::SharedPtr pub_static_slice_;
   rclcpp::Publisher<qublox_msgs::msg::DistanceMapSlice>::SharedPtr pub_combined_slice_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_esdf_grid_;
   rclcpp::Publisher<qublox_msgs::msg::Mesh>::SharedPtr pub_mesh_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_mesh_marker_;
 

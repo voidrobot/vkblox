@@ -138,6 +138,43 @@ qublox_msgs::msg::DistanceMapSlice slice_to_ros(
   return msg;
 }
 
+nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
+    const EsdfSlice2D& slice,
+    const std_msgs::msg::Header& header,
+    float slice_height_m,
+    float max_cost_distance_m) {
+  nav_msgs::msg::OccupancyGrid msg{};
+  msg.header = header;
+  msg.info.map_load_time = header.stamp;
+  msg.info.resolution = slice.voxel_size;
+  msg.info.width = static_cast<uint32_t>(slice.width);
+  msg.info.height = static_cast<uint32_t>(slice.height);
+  msg.info.origin.position.x = slice.min_x;
+  msg.info.origin.position.y = slice.min_y;
+  msg.info.origin.position.z = slice_height_m;
+  msg.info.origin.orientation.w = 1.0;
+
+  const size_t n = slice.distances.size();
+  msg.data.resize(n, static_cast<int8_t>(-1));
+  const float inv_max = (max_cost_distance_m > 1e-4f) ? (1.0f / max_cost_distance_m) : 1.0f;
+
+  for (size_t i = 0; i < n; ++i) {
+    const float d = slice.distances[i];
+    if (!std::isfinite(d) || d <= kEsdfUnknownDistance * 0.5f) {
+      msg.data[i] = static_cast<int8_t>(-1);
+    } else if (d <= 0.0f) {
+      msg.data[i] = static_cast<int8_t>(100);
+    } else if (d >= max_cost_distance_m) {
+      msg.data[i] = static_cast<int8_t>(0);
+    } else {
+      const float ratio = 1.0f - (d * inv_max);
+      const int val = static_cast<int>(std::lround(ratio * 99.0f));
+      msg.data[i] = static_cast<int8_t>(val < 1 ? 1 : (val > 99 ? 99 : val));
+    }
+  }
+  return msg;
+}
+
 qublox_msgs::msg::Mesh mesh_to_ros(
     const io::TriangleMesh& mesh,
     const std_msgs::msg::Header& header,

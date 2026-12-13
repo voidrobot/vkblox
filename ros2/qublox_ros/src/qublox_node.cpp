@@ -74,6 +74,8 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       this->create_publisher<qublox_msgs::msg::DistanceMapSlice>("~/static_map_slice", 10);
   pub_combined_slice_ =
       this->create_publisher<qublox_msgs::msg::DistanceMapSlice>("~/combined_map_slice", 10);
+  pub_esdf_grid_ =
+      this->create_publisher<nav_msgs::msg::OccupancyGrid>("~/esdf_map_grid", 10);
   pub_mesh_ = this->create_publisher<qublox_msgs::msg::Mesh>("~/mesh", 10);
   pub_mesh_marker_ = this->create_publisher<visualization_msgs::msg::Marker>("~/mesh_marker", 10);
 
@@ -199,14 +201,23 @@ void QubloxNode::on_esdf_timer() {
     auto msg = slice_to_ros(slice, header, esdf_slice_height_);
     pub_static_slice_->publish(msg);
     pub_combined_slice_->publish(msg);
+    if (pub_esdf_grid_->get_subscription_count() > 0u) {
+      pub_esdf_grid_->publish(slice_to_occupancy_grid(slice, header, esdf_slice_height_));
+    }
   } else {
     const auto static_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
     pub_static_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
     if (use_dyn) {
       const auto comb_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, true);
       pub_combined_slice_->publish(slice_to_ros(comb_slice, header, esdf_slice_height_));
+      if (pub_esdf_grid_->get_subscription_count() > 0u) {
+        pub_esdf_grid_->publish(slice_to_occupancy_grid(comb_slice, header, esdf_slice_height_));
+      }
     } else {
       pub_combined_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
+      if (pub_esdf_grid_->get_subscription_count() > 0u) {
+        pub_esdf_grid_->publish(slice_to_occupancy_grid(static_slice, header, esdf_slice_height_));
+      }
     }
   }
 }
