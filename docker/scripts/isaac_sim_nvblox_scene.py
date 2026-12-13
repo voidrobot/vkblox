@@ -94,20 +94,19 @@ def main() -> int:
 
     import carb
     import omni
+    import omni.client
     import omni.graph.core as og
+    import omni.kit.commands
     from isaacsim.core.api import SimulationContext
     from isaacsim.core.experimental.utils.app import enable_extension
     from isaacsim.core.experimental.utils.stage import is_stage_loading
     from isaacsim.storage.native import get_assets_root_path
-    from pxr import Usd, UsdGeom
+    from pxr import Gf, Usd, UsdGeom
 
     enable_extension("isaacsim.ros2.bridge")
     if not args.no_people:
-        for ext in ("omni.anim.graph.bundle", "omni.anim.behavior.bundle"):
-            try:
-                enable_extension(ext)
-            except Exception:
-                pass
+        enable_extension("isaacsim.replicator.agent.core")
+    sim_app.update()
     sim_app.update()
 
     assets_root = get_assets_root_path()
@@ -130,40 +129,118 @@ def main() -> int:
     with Usd.EditContext(stage, stage.GetRootLayer()):
         stage.SetEndTimeCode(1000000.0)
 
+    # Always disable legacy /World/Humans (101-joint skeleton incompatible with 81-joint
+    # Biped_Setup clips in Isaac Sim 6.2.0, which caused T-pose sliding) and replace all
+    # warehouse pedestrians with official Isaac Sim 6.2.0 Actor SDG characters +
+    # HumanMotionLibrary.usd so every person walks naturally with full skeletal animation.
     humans_prim = stage.GetPrimAtPath("/World/Humans")
     if humans_prim and humans_prim.IsValid():
-        enable_humans = not args.no_people
-        humans_prim.SetActive(enable_humans)
-        children = [c.GetName() for c in humans_prim.GetChildren()]
-        print(f"[qublox-sim] /World/Humans active={enable_humans} children={children[:6]}", flush=True)
-    else:
-        print("[qublox-sim] Note: /World/Humans prim not found in stage.", flush=True)
+        humans_prim.SetActive(False)
+        print("[qublox-sim] Disabled legacy /World/Humans (replacing with Isaac Sim 6.2.0 Actor SDG characters).", flush=True)
 
-    # Ensure every human/character prim is visible and carries the 'person' semantic label
-    # using Isaac Sim 6.2.0's official add_labels API.
     if not args.no_people:
         try:
-            from isaacsim.core.experimental.utils.semantics import add_labels
+            import omni.anim.navigation.core as nav  # noqa: PLC0415
+            from isaacsim.core.experimental.utils.semantics import add_labels  # noqa: PLC0415
+            from isaacsim.replicator.agent.schema import (  # noqa: PLC0415
+                IRA_CHARACTER_API,
+                PATROL_PATH_POINTS,
+                PATROL_PRIM_TYPE,
+                PATROL_SPEED_RANGE,
+            )
+            from omni.metropolis.schema import METRO_AGENT_ROUTINES  # noqa: PLC0415
+            from omni.metropolis.utils.isaac_sim_util import resolve_asset_path  # noqa: PLC0415
 
+            chars_dir = assets_root + "/Isaac/People/Characters"
+            preferred_dirs = [
+                "male_adult_construction_01_new",
+                "female_adult_police_01_new",
+                "M_Medical_01",
+                "F_Business_02",
+                "F_Medical_01",
+            ]
+            char_usds = []
+            for d in preferred_dirs:
+                _, entries = omni.client.list(f"{chars_dir}/{d}")
+                for entry in entries:
+                    if entry.relative_path.endswith(".usd"):
+                        char_usds.append(f"{chars_dir}/{d}/{entry.relative_path}")
+                        break
+
+            stage.DefinePrim("/World/Characters", "Xform")
+            ml_url = resolve_asset_path("Isaac/People/MotionLibrary/HumanMotionLibrary.usd")
+            omni.kit.commands.execute(
+                "CreatePayloadCommand",
+                usd_context=omni.usd.get_context(),
+                path_to="/World/HumanMotionLibrary",
+                asset_path=ml_url,
+                prim_path=None,
+                instanceable=False,
+                select_prim=False,
+            )
+            sim_app.update()
+
+            # Replace all 5 warehouse humans at their original corridor regions with patrol routes
+            pedestrian_specs = [
+                ("worker_main_east", (0.45, 4.4, 0.0), [(0.45, 13.0, 0.0), (0.45, 3.0, 0.0)], (0.8, 1.0)),
+                ("worker_main_west", (-0.55, 6.2, 0.0), [(-0.55, 3.5, 0.0), (-0.55, 12.5, 0.0)], (0.75, 0.95)),
+                ("worker_mid_aisle", (-4.40, 4.1, 0.0), [(-4.40, 12.5, 0.0), (-4.40, 3.0, 0.0)], (0.75, 0.95)),
+                ("worker_north_west", (-8.68, 25.2, 0.0), [(-8.68, 25.2, 0.0), (-2.0, 25.2, 0.0)], (0.75, 0.95)),
+                ("worker_north_mid", (-6.81, 26.2, 0.0), [(-6.81, 26.2, 0.0), (-6.81, 18.0, 0.0)], (0.75, 0.95)),
+            ]
+
+            skel_paths = []
             tagged = 0
-            human_positions = []
-            for root_path in ("/World/Humans", "/World/Characters"):
-                root_prim = stage.GetPrimAtPath(root_path)
-                if root_prim and root_prim.IsValid():
-                    for child in root_prim.GetChildren():
-                        if child.GetName() == "Biped_Setup":
-                            continue
-                        UsdGeom.Imageable(child).MakeVisible()
-                        xform = UsdGeom.Xformable(child).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-                        t = xform.ExtractTranslation()
-                        human_positions.append(f"{child.GetName()}@({t[0]:.1f},{t[1]:.1f})")
-                        for prim in Usd.PrimRange(child):
-                            if prim.GetTypeName() in ("Mesh", "SkelRoot", "Xform"):
-                                add_labels(prim, labels=["person"], taxonomy="class")
-                                tagged += 1
-            print(f"[qublox-sim] Applied 'person' labels to {tagged} prims; humans={human_positions[:6]}", flush=True)
+            for idx, (name, spawn_xyz, waypoints, speed_range) in enumerate(pedestrian_specs):
+                if not char_usds:
+                    break
+                asset_url = char_usds[idx % len(char_usds)]
+                c_path = f"/World/Characters/{name}"
+                omni.kit.commands.execute(
+                    "CreatePayloadCommand",
+                    usd_context=omni.usd.get_context(),
+                    path_to=c_path,
+                    asset_path=asset_url,
+                    prim_path=None,
+                    instanceable=False,
+                    select_prim=False,
+                )
+                sim_app.update()
+                c_prim = stage.GetPrimAtPath(c_path)
+                if not c_prim or not c_prim.IsValid():
+                    continue
+                UsdGeom.XformCommonAPI(c_prim).SetTranslate(Gf.Vec3d(*spawn_xyz))
+                skel_roots = [p for p in Usd.PrimRange(c_prim) if p.GetTypeName() == "SkelRoot"]
+                if skel_roots:
+                    sr = skel_roots[0]
+                    omni.kit.commands.execute(
+                        "ApplyBehaviorAgentAPICommand",
+                        skelroot_prim_paths=[sr.GetPath()],
+                        motion_library_prim_path="/World/HumanMotionLibrary",
+                        motion_library_skeleton_rig="Human",
+                    )
+                    sim_app.update()
+                    sr.ApplyAPI(IRA_CHARACTER_API)
+                    patrol_prim = stage.DefinePrim(f"{sr.GetPath()}/patrol", PATROL_PRIM_TYPE)
+                    patrol_prim.GetAttribute(PATROL_SPEED_RANGE).Set(Gf.Vec2f(*speed_range))
+                    patrol_prim.GetAttribute(PATROL_PATH_POINTS).Set([Gf.Vec3f(*pt) for pt in waypoints])
+                    sr.GetRelationship(METRO_AGENT_ROUTINES).SetTargets([patrol_prim.GetPath()])
+                    skel_paths.append(name)
+                for prim in Usd.PrimRange(c_prim):
+                    if prim.GetTypeName() in ("Mesh", "SkelRoot", "Xform"):
+                        add_labels(prim, labels=["person"], taxonomy="class")
+                        tagged += 1
+
+            sim_app.update()
+            inav = nav.acquire_interface()
+            inav.start_navmesh_baking_and_wait()
+            print(
+                f"[qublox-sim] Spawned {len(skel_paths)} official 6.2.0 walking pedestrians ({skel_paths}), "
+                f"NavMesh={inav.get_navmesh() is not None}, 'person' labels={tagged}.",
+                flush=True,
+            )
         except Exception as exc:
-            print(f"[qublox-sim] Warning: failed to apply 'person' semantics: {exc}", flush=True)
+            print(f"[qublox-sim] Warning: failed to spawn 6.2.0 pedestrians: {exc}", flush=True)
 
     # Explicitly disable unused RenderProduct nodes (2D LiDARs, non-front Hawk cameras,
     # Owl cameras, stereo CameraInfo) per NVIDIA benchmark_robots_nova_carter_ros2.py,
