@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Load the NVIDIA Isaac Sim NvBlox warehouse scene with Nova Carter and walking humans.
 
+Applies NVIDIA official Isaac Sim 6.2.0 performance settings documented in:
+  - /isaac-sim/standalone_examples/benchmarks/benchmark_robots_nova_carter_ros2.py
+    (async rendering handshake, OmniSensorAPI omni:sensor:tickRate, explicit
+     disabling of unused RenderProduct nodes while keeping 3D RTX LiDAR active)
+  - /isaac-sim/standalone_examples/api/isaacsim.ros2.bridge/carter_multiple_robot_navigation.py
+
 Intended to run inside nvcr.io/nvidia/isaac-sim:6.2.0 via:
   /isaac-sim/python.sh /workspace/scripts/isaac_sim_nvblox_scene.py [--no-people] [--headless]
 """
@@ -9,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 from isaacsim import SimulationApp
 
@@ -45,10 +52,16 @@ def parse_args() -> argparse.Namespace:
         help="Front camera render height (default: 400).",
     )
     parser.add_argument(
-        "--frame-skip",
-        type=int,
-        default=2,
-        help="ROS2CameraHelper frameSkipCount (default: 2 => ~20 Hz at 60 Hz physics).",
+        "--camera-hz",
+        type=float,
+        default=20.0,
+        help="Front camera OmniSensorAPI omni:sensor:tickRate in Hz (default: 20.0; preserves full RTX quality).",
+    )
+    parser.add_argument(
+        "--render-hz",
+        type=float,
+        default=30.0,
+        help="Target rendering frequency in Hz decoupled from 60 Hz physics (default: 30.0 => 2 physics substeps/render for RTF 1.0).",
     )
     parser.add_argument(
         "--no-autoplay",
@@ -61,33 +74,32 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    # Official NVIDIA async rendering flags from benchmark_robots_nova_carter_ros2.py
+    # to eliminate CPU<->GPU synchronous stall without degrading camera RTX realism.
+    extra_args = [
+        "--/app/asyncRendering=true",
+        "--/app/omni.usd/asyncHandshake=true",
+        "--/omni/replicator/asyncRendering=true",
+        "--/app/runLoops/main/rateLimitEnabled=true",
+        f"--/app/runLoops/main/rateLimitFrequency={int(args.render_hz)}",
+    ]
     sim_app = SimulationApp(
         {
             "renderer": "RaytracedLighting",
             "headless": args.headless,
-            "width": 960,
-            "height": 540,
-            "window_width": 1280,
-            "window_height": 720,
+            "disable_viewport_updates": args.headless,
+            "extra_args": extra_args,
         }
     )
 
     import carb
-    import carb.settings
     import omni
+    import omni.graph.core as og
+    from isaacsim.core.api import SimulationContext
     from isaacsim.core.experimental.utils.app import enable_extension
     from isaacsim.core.experimental.utils.stage import is_stage_loading
     from isaacsim.storage.native import get_assets_root_path
-
-    # Tune RTX settings for high real-time factor (~1.0 RTF) on single workstation GPU
-    settings = carb.settings.get_settings()
-    settings.set("/rtx/reflections/enabled", False)
-    settings.set("/rtx/translucency/enabled", False)
-    settings.set("/rtx/indirectDiffuse/enabled", False)
-    settings.set("/rtx/ambientOcclusion/enabled", False)
-    settings.set("/rtx/post/dlss/execMode", 0)  # 0 = Performance
-    settings.set("/rtx/pathtracing/spp", 1)
-    settings.set("/rtx/pathtracing/totalSpp", 1)
+    from pxr import Usd, UsdGeom
 
     enable_extension("isaacsim.ros2.bridge")
     if not args.no_people:
@@ -114,6 +126,10 @@ def main() -> int:
         sim_app.update()
 
     stage = omni.usd.get_context().get_stage()
+    # Prevent step-skipping errors on long runs (benchmark_robots_nova_carter_ros2.py)
+    with Usd.EditContext(stage, stage.GetRootLayer()):
+        stage.SetEndTimeCode(1000000.0)
+
     humans_prim = stage.GetPrimAtPath("/World/Humans")
     if humans_prim and humans_prim.IsValid():
         enable_humans = not args.no_people
@@ -123,12 +139,12 @@ def main() -> int:
     else:
         print("[qublox-sim] Note: /World/Humans prim not found in stage.", flush=True)
 
-    # Ensure every human/character prim carries the 'person' semantic label expected by
-    # semantic_label_conversion (Isaac Sim 6.2 nvblox_sample_scene.usd omits it on some prims).
+    # Ensure every human/character prim is visible and carries the 'person' semantic label
+    # using Isaac Sim 6.2.0's official add_labels API.
     if not args.no_people:
         try:
             from isaacsim.core.experimental.utils.semantics import add_labels
-            from pxr import Usd, UsdGeom
+
             tagged = 0
             human_positions = []
             for root_path in ("/World/Humans", "/World/Characters"):
@@ -149,34 +165,62 @@ def main() -> int:
         except Exception as exc:
             print(f"[qublox-sim] Warning: failed to apply 'person' semantics: {exc}", flush=True)
 
-    # Isaac Sim 6.2 nvblox_sample_scene.usd renders both stereo eyes by default.
-    # For single-camera mode, deactivate right-eye and stereo CameraInfo graphs to
-    # eliminate redundant RTX render products, and publish RGB + Depth + Semantics +
-    # CameraInfo exclusively from front_hawk/left/ROS_Camera_Left with frameSkipCount.
-    import omni.graph.core as og
+    # Explicitly disable unused RenderProduct nodes (2D LiDARs, non-front Hawk cameras,
+    # Owl cameras, stereo CameraInfo) per NVIDIA benchmark_robots_nova_carter_ros2.py,
+    # while keeping front_hawk/left and the 3D RTX LiDAR (XT_32) active.
+    robot_root = "/World/carter_nvblox_ros"
+    keep_render_products = {
+        f"{robot_root}/chassis_link/sensors/front_hawk/left/ROS_Camera_Left/left_camera_render_product",
+        f"{robot_root}/chassis_link/sensors/XT_32/ROS_LidarRTX/RenderProduct",
+    }
+    active_rps = []
+    disabled_rps = []
+    robot_prim = stage.GetPrimAtPath(robot_root)
+    if robot_prim and robot_prim.IsValid():
+        for prim in Usd.PrimRange(robot_prim):
+            en_attr = prim.GetAttribute("inputs:enabled")
+            if en_attr and en_attr.IsValid() and (
+                "render_product" in prim.GetName().lower() or "renderproduct" in prim.GetName().lower()
+            ):
+                p_str = str(prim.GetPath())
+                if p_str in keep_render_products or "lidar" in p_str.lower() and "xt_32" in p_str.lower():
+                    active_rps.append(p_str)
+                else:
+                    en_attr.Set(False)
+                    disabled_rps.append(p_str)
+    print(f"[qublox-sim] Active RenderProducts ({len(active_rps)}): {active_rps}", flush=True)
+    print(f"[qublox-sim] Disabled unused RenderProducts: {len(disabled_rps)}", flush=True)
 
     for unused_graph in (
-        "/World/carter_nvblox_ros/chassis_link/sensors/front_hawk/right/ROS_Camera_Right",
-        "/World/carter_nvblox_ros/chassis_link/sensors/front_hawk/ROS_Camera_Info",
+        f"{robot_root}/chassis_link/sensors/front_hawk/right/ROS_Camera_Right",
+        f"{robot_root}/chassis_link/sensors/front_hawk/ROS_Camera_Info",
     ):
         prim = stage.GetPrimAtPath(unused_graph)
         if prim and prim.IsValid():
             prim.SetActive(False)
-            print(f"[qublox-sim] Deactivated unused graph: {unused_graph}", flush=True)
 
     # Switch front_hawk/left camera from deprecated fisheyePolynomial to pinhole so
-    # depth back-projection in nvblox/qublox matches the pinhole CameraInfo model
-    # without warping the floor edges upward into false ESDF obstacles.
+    # depth back-projection matches pinhole CameraInfo without warping floor edges,
+    # and set official OmniSensorAPI omni:sensor:tickRate (e.g. 20 Hz) to decouple
+    # sensor render cadence from 60 Hz physics while preserving full RTX visual realism.
     left_cam_prim = stage.GetPrimAtPath(
-        "/World/carter_nvblox_ros/chassis_link/sensors/front_hawk/left/camera_left"
+        f"{robot_root}/chassis_link/sensors/front_hawk/left/camera_left"
     )
     if left_cam_prim and left_cam_prim.IsValid():
         proj_attr = left_cam_prim.GetAttribute("cameraProjectionType")
         if proj_attr and proj_attr.IsValid():
             proj_attr.Set("pinhole")
-            print("[qublox-sim] Set front_hawk/left/camera_left projection to pinhole.", flush=True)
+        if args.camera_hz > 0:
+            left_cam_prim.ApplyAPI("OmniSensorAPI")
+            tick_attr = left_cam_prim.GetAttribute("omni:sensor:tickRate")
+            if tick_attr and tick_attr.IsValid():
+                tick_attr.Set(args.camera_hz)
+        print(
+            f"[qublox-sim] front_hawk/left/camera_left: projection=pinhole, tickRate={args.camera_hz} Hz (full RTX quality).",
+            flush=True,
+        )
 
-    cam_graph_path = "/World/carter_nvblox_ros/chassis_link/sensors/front_hawk/left/ROS_Camera_Left"
+    cam_graph_path = f"{robot_root}/chassis_link/sensors/front_hawk/left/ROS_Camera_Left"
     if stage.GetPrimAtPath(cam_graph_path).IsValid():
         rp_prim = stage.GetPrimAtPath(f"{cam_graph_path}/left_camera_render_product")
         if rp_prim and rp_prim.IsValid():
@@ -232,25 +276,47 @@ def main() -> int:
                         if dst_attr.is_valid():
                             og.Controller.connect(upstream, dst_attr)
         print(
-            f"[qublox-sim] Configured front_hawk/left ({args.width}x{args.height}, frameSkip={args.frame_skip}) "
-            "with RGB + CameraInfo + Depth + Semantics.",
+            f"[qublox-sim] Configured front_hawk/left ({args.width}x{args.height}) with RGB + CameraInfo + Depth + Semantics.",
             flush=True,
         )
     else:
         print(f"[qublox-sim] Warning: OmniGraph not found at {cam_graph_path}", flush=True)
 
-    timeline = omni.timeline.get_timeline_interface()
+    # Decouple 60 Hz physics from rendering_dt (default 30 Hz => 2 physics substeps per render)
+    # per NVIDIA Isaac Sim Performance Optimization Handbook to achieve RTF = 1.0
+    # without degrading camera RTX visual realism or disabling 3D RTX LiDAR.
+    physics_dt = 1.0 / 60.0
+    rendering_dt = 1.0 / args.render_hz
+    sim_context = SimulationContext(physics_dt=physics_dt, rendering_dt=rendering_dt)
+    sim_context.initialize_physics()
+    print(
+        f"[qublox-sim] SimulationContext configured: physics_dt=1/60s, rendering_dt=1/{args.render_hz:.0f}s (target RTF=1.0).",
+        flush=True,
+    )
+
     if not args.no_autoplay:
-        timeline.play()
+        sim_context.play()
         print("[qublox-sim] Timeline playing. Press Ctrl+C or close window to exit.", flush=True)
 
     try:
+        next_wall = time.perf_counter()
         while sim_app.is_running():
-            sim_app.update()
+            if sim_context.is_playing():
+                sim_context.step(render=True)
+                next_wall += rendering_dt
+                sleep_s = next_wall - time.perf_counter()
+                if sleep_s > 0.0:
+                    time.sleep(sleep_s)
+                else:
+                    # Resync anchor if a frame overran rendering_dt
+                    next_wall = time.perf_counter()
+            else:
+                sim_app.update()
+                next_wall = time.perf_counter()
     except KeyboardInterrupt:
         pass
     finally:
-        timeline.stop()
+        sim_context.stop()
         sim_app.close()
 
     return 0
