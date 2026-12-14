@@ -51,7 +51,8 @@ bool is_power_of_two(uint32_t x) {
 }
 
 uint32_t next_power_of_two(uint32_t x) {
-  if (x <= 1u) return 1u;
+  if (x <= 1u)
+    return 1u;
   uint32_t p = 1u;
   while (p < x && p < (1u << 31u)) {
     p <<= 1u;
@@ -59,18 +60,18 @@ uint32_t next_power_of_two(uint32_t x) {
   return p;
 }
 
-constexpr uint32_t kMaxHashCapacity = 4194304u;  // 4M slots (4x kMaxTotalBlocks)
+constexpr uint32_t kMaxHashCapacity = 4194304u;                    // 4M slots (4x kMaxTotalBlocks)
 constexpr uint32_t kMaxPrefixGroups = vk::kMaxTotalBlocks / 256u;  // 4096 groups
 
 }  // namespace
 
-VulkanTsdfMapper::VulkanTsdfMapper(
-    const vk::VulkanContext& ctx, const VulkanTsdfMapperConfig& config)
+VulkanTsdfMapper::VulkanTsdfMapper(const vk::VulkanContext& ctx,
+                                   const VulkanTsdfMapperConfig& config)
     : ctx_(ctx), config_(config) {
-  hard_max_blocks_ = (config_.max_blocks == 0u)
-                         ? vk::kMaxTotalBlocks
-                         : std::min(config_.max_blocks, vk::kMaxTotalBlocks);
-  const uint32_t init_req = (config_.initial_blocks == 0u) ? vk::kBlocksPerChunk : config_.initial_blocks;
+  hard_max_blocks_ = (config_.max_blocks == 0u) ? vk::kMaxTotalBlocks
+                                                : std::min(config_.max_blocks, vk::kMaxTotalBlocks);
+  const uint32_t init_req =
+      (config_.initial_blocks == 0u) ? vk::kBlocksPerChunk : config_.initial_blocks;
   capacity_blocks_ = std::min(init_req, hard_max_blocks_);
 
   if (config_.hash_capacity > 0u) {
@@ -79,8 +80,8 @@ VulkanTsdfMapper::VulkanTsdfMapper(
     }
     hash_capacity_ = std::min(config_.hash_capacity, kMaxHashCapacity);
   } else {
-    hash_capacity_ = std::min(next_power_of_two(std::max(capacity_blocks_ * 4u, 32768u)),
-                              kMaxHashCapacity);
+    hash_capacity_ =
+        std::min(next_power_of_two(std::max(capacity_blocks_ * 4u, 32768u)), kMaxHashCapacity);
   }
 
   // Create compute pipelines
@@ -98,8 +99,8 @@ VulkanTsdfMapper::VulkanTsdfMapper(
       vk::resolve_shader_path("integrators/tsdf_integrate.comp.spv"), 6, 0);
   pipe_color_integrate_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("integrators/color_integrate.comp.spv"), 8, 0);
-  pipe_block_decay_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("hash/block_decay.comp.spv"), 7, 32);
+  pipe_block_decay_ =
+      ctx_.create_compute_pipeline(vk::resolve_shader_path("hash/block_decay.comp.spv"), 7, 32);
   pipe_tsdf_decay_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("integrators/tsdf_decay.comp.spv"), 4, 16);
   pipe_raycast_alloc_lidar_ = ctx_.create_compute_pipeline(
@@ -215,15 +216,13 @@ bool VulkanTsdfMapper::rehash_table(uint32_t new_hash_capacity) {
     const uint32_t pc[2] = {hash_capacity_, new_hash_capacity - 1u};
     ctx_.dispatch_sync(
         pipe_hash_rehash_,
-        {&buf_hash_keys_, &buf_hash_values_, &new_keys, &new_vals, &buf_rehash_state_},
-        pc,
-        sizeof(pc),
-        (hash_capacity_ + 255u) / 256u);
+        {&buf_hash_keys_, &buf_hash_values_, &new_keys, &new_vals, &buf_rehash_state_}, pc,
+        sizeof(pc), (hash_capacity_ + 255u) / 256u);
 
     const auto* rehash_state = static_cast<const uint32_t*>(buf_rehash_state_.mapped);
     if (rehash_state[1] > 0u) {
-      throw std::runtime_error(
-          "GPU hash_rehash overflow (" + std::to_string(rehash_state[1]) + " entries dropped).");
+      throw std::runtime_error("GPU hash_rehash overflow (" + std::to_string(rehash_state[1]) +
+                               " entries dropped).");
     }
   } catch (...) {
     ctx_.destroy_buffer(new_touched);
@@ -248,7 +247,8 @@ bool VulkanTsdfMapper::grow_capacity(uint32_t target_blocks) {
   if (capacity_blocks_ >= hard_max_blocks_) {
     return false;
   }
-  uint32_t new_cap = ((target_blocks + vk::kBlocksPerChunk - 1u) >> vk::kChunkShift) << vk::kChunkShift;
+  uint32_t new_cap = ((target_blocks + vk::kBlocksPerChunk - 1u) >> vk::kChunkShift)
+                     << vk::kChunkShift;
   new_cap = std::min(new_cap, hard_max_blocks_);
   if (new_cap <= capacity_blocks_) {
     return false;
@@ -260,7 +260,8 @@ bool VulkanTsdfMapper::grow_capacity(uint32_t target_blocks) {
 
   // Grow compact per-block metadata and scratch buffers.
   auto grow_copy_buf = [&](vk::Buffer& buf, size_t elem_bytes) {
-    vk::Buffer nb = ctx_.create_storage_buffer(static_cast<VkDeviceSize>(new_cap) * elem_bytes, true);
+    vk::Buffer nb =
+        ctx_.create_storage_buffer(static_cast<VkDeviceSize>(new_cap) * elem_bytes, true);
     std::memset(nb.mapped, 0, static_cast<size_t>(nb.size));
     std::memcpy(nb.mapped, buf.mapped, static_cast<size_t>(capacity_blocks_) * elem_bytes);
     ctx_.destroy_buffer(buf);
@@ -287,18 +288,36 @@ bool VulkanTsdfMapper::grow_capacity(uint32_t target_blocks) {
   return true;
 }
 
-void VulkanTsdfMapper::upload_frame_params(
-    const Camera& camera, const Transform& T_L_C, bool has_mask) const {
+void VulkanTsdfMapper::upload_frame_params(const Camera& camera, const Transform& T_L_C,
+                                           bool has_mask) const {
   const Transform T_C_L = T_L_C.inverse();
   FrameParamsGpu fp{};
 
-  fp.t_l_c_row0[0] = T_L_C.R.m[0][0]; fp.t_l_c_row0[1] = T_L_C.R.m[0][1]; fp.t_l_c_row0[2] = T_L_C.R.m[0][2]; fp.t_l_c_row0[3] = T_L_C.t.x;
-  fp.t_l_c_row1[0] = T_L_C.R.m[1][0]; fp.t_l_c_row1[1] = T_L_C.R.m[1][1]; fp.t_l_c_row1[2] = T_L_C.R.m[1][2]; fp.t_l_c_row1[3] = T_L_C.t.y;
-  fp.t_l_c_row2[0] = T_L_C.R.m[2][0]; fp.t_l_c_row2[1] = T_L_C.R.m[2][1]; fp.t_l_c_row2[2] = T_L_C.R.m[2][2]; fp.t_l_c_row2[3] = T_L_C.t.z;
+  fp.t_l_c_row0[0] = T_L_C.R.m[0][0];
+  fp.t_l_c_row0[1] = T_L_C.R.m[0][1];
+  fp.t_l_c_row0[2] = T_L_C.R.m[0][2];
+  fp.t_l_c_row0[3] = T_L_C.t.x;
+  fp.t_l_c_row1[0] = T_L_C.R.m[1][0];
+  fp.t_l_c_row1[1] = T_L_C.R.m[1][1];
+  fp.t_l_c_row1[2] = T_L_C.R.m[1][2];
+  fp.t_l_c_row1[3] = T_L_C.t.y;
+  fp.t_l_c_row2[0] = T_L_C.R.m[2][0];
+  fp.t_l_c_row2[1] = T_L_C.R.m[2][1];
+  fp.t_l_c_row2[2] = T_L_C.R.m[2][2];
+  fp.t_l_c_row2[3] = T_L_C.t.z;
 
-  fp.t_c_l_row0[0] = T_C_L.R.m[0][0]; fp.t_c_l_row0[1] = T_C_L.R.m[0][1]; fp.t_c_l_row0[2] = T_C_L.R.m[0][2]; fp.t_c_l_row0[3] = T_C_L.t.x;
-  fp.t_c_l_row1[0] = T_C_L.R.m[1][0]; fp.t_c_l_row1[1] = T_C_L.R.m[1][1]; fp.t_c_l_row1[2] = T_C_L.R.m[1][2]; fp.t_c_l_row1[3] = T_C_L.t.y;
-  fp.t_c_l_row2[0] = T_C_L.R.m[2][0]; fp.t_c_l_row2[1] = T_C_L.R.m[2][1]; fp.t_c_l_row2[2] = T_C_L.R.m[2][2]; fp.t_c_l_row2[3] = T_C_L.t.z;
+  fp.t_c_l_row0[0] = T_C_L.R.m[0][0];
+  fp.t_c_l_row0[1] = T_C_L.R.m[0][1];
+  fp.t_c_l_row0[2] = T_C_L.R.m[0][2];
+  fp.t_c_l_row0[3] = T_C_L.t.x;
+  fp.t_c_l_row1[0] = T_C_L.R.m[1][0];
+  fp.t_c_l_row1[1] = T_C_L.R.m[1][1];
+  fp.t_c_l_row1[2] = T_C_L.R.m[1][2];
+  fp.t_c_l_row1[3] = T_C_L.t.y;
+  fp.t_c_l_row2[0] = T_C_L.R.m[2][0];
+  fp.t_c_l_row2[1] = T_C_L.R.m[2][1];
+  fp.t_c_l_row2[2] = T_C_L.R.m[2][2];
+  fp.t_c_l_row2[3] = T_C_L.t.z;
 
   fp.intrinsics[0] = camera.fx;
   fp.intrinsics[1] = camera.fy;
@@ -307,7 +326,8 @@ void VulkanTsdfMapper::upload_frame_params(
 
   fp.img_info[0] = static_cast<uint32_t>(camera.width);
   fp.img_info[1] = static_cast<uint32_t>(camera.height);
-  fp.img_info[2] = static_cast<uint32_t>(std::max(1, config_.integrator.raycast_subsampling_factor));
+  fp.img_info[2] =
+      static_cast<uint32_t>(std::max(1, config_.integrator.raycast_subsampling_factor));
   fp.img_info[3] = frame_id_;
 
   fp.integ_params[0] = config_.voxel_size_m;
@@ -328,18 +348,36 @@ void VulkanTsdfMapper::upload_frame_params(
   std::memcpy(buf_frame_params_.mapped, &fp, sizeof(fp));
 }
 
-void VulkanTsdfMapper::upload_lidar_frame_params(
-    const Lidar& lidar, const Transform& T_L_C, float max_integration_distance_m) const {
+void VulkanTsdfMapper::upload_lidar_frame_params(const Lidar& lidar, const Transform& T_L_C,
+                                                 float max_integration_distance_m) const {
   const Transform T_C_L = T_L_C.inverse();
   FrameParamsGpu fp{};
 
-  fp.t_l_c_row0[0] = T_L_C.R.m[0][0]; fp.t_l_c_row0[1] = T_L_C.R.m[0][1]; fp.t_l_c_row0[2] = T_L_C.R.m[0][2]; fp.t_l_c_row0[3] = T_L_C.t.x;
-  fp.t_l_c_row1[0] = T_L_C.R.m[1][0]; fp.t_l_c_row1[1] = T_L_C.R.m[1][1]; fp.t_l_c_row1[2] = T_L_C.R.m[1][2]; fp.t_l_c_row1[3] = T_L_C.t.y;
-  fp.t_l_c_row2[0] = T_L_C.R.m[2][0]; fp.t_l_c_row2[1] = T_L_C.R.m[2][1]; fp.t_l_c_row2[2] = T_L_C.R.m[2][2]; fp.t_l_c_row2[3] = T_L_C.t.z;
+  fp.t_l_c_row0[0] = T_L_C.R.m[0][0];
+  fp.t_l_c_row0[1] = T_L_C.R.m[0][1];
+  fp.t_l_c_row0[2] = T_L_C.R.m[0][2];
+  fp.t_l_c_row0[3] = T_L_C.t.x;
+  fp.t_l_c_row1[0] = T_L_C.R.m[1][0];
+  fp.t_l_c_row1[1] = T_L_C.R.m[1][1];
+  fp.t_l_c_row1[2] = T_L_C.R.m[1][2];
+  fp.t_l_c_row1[3] = T_L_C.t.y;
+  fp.t_l_c_row2[0] = T_L_C.R.m[2][0];
+  fp.t_l_c_row2[1] = T_L_C.R.m[2][1];
+  fp.t_l_c_row2[2] = T_L_C.R.m[2][2];
+  fp.t_l_c_row2[3] = T_L_C.t.z;
 
-  fp.t_c_l_row0[0] = T_C_L.R.m[0][0]; fp.t_c_l_row0[1] = T_C_L.R.m[0][1]; fp.t_c_l_row0[2] = T_C_L.R.m[0][2]; fp.t_c_l_row0[3] = T_C_L.t.x;
-  fp.t_c_l_row1[0] = T_C_L.R.m[1][0]; fp.t_c_l_row1[1] = T_C_L.R.m[1][1]; fp.t_c_l_row1[2] = T_C_L.R.m[1][2]; fp.t_c_l_row1[3] = T_C_L.t.y;
-  fp.t_c_l_row2[0] = T_C_L.R.m[2][0]; fp.t_c_l_row2[1] = T_C_L.R.m[2][1]; fp.t_c_l_row2[2] = T_C_L.R.m[2][2]; fp.t_c_l_row2[3] = T_C_L.t.z;
+  fp.t_c_l_row0[0] = T_C_L.R.m[0][0];
+  fp.t_c_l_row0[1] = T_C_L.R.m[0][1];
+  fp.t_c_l_row0[2] = T_C_L.R.m[0][2];
+  fp.t_c_l_row0[3] = T_C_L.t.x;
+  fp.t_c_l_row1[0] = T_C_L.R.m[1][0];
+  fp.t_c_l_row1[1] = T_C_L.R.m[1][1];
+  fp.t_c_l_row1[2] = T_C_L.R.m[1][2];
+  fp.t_c_l_row1[3] = T_C_L.t.y;
+  fp.t_c_l_row2[0] = T_C_L.R.m[2][0];
+  fp.t_c_l_row2[1] = T_C_L.R.m[2][1];
+  fp.t_c_l_row2[2] = T_C_L.R.m[2][2];
+  fp.t_c_l_row2[3] = T_C_L.t.z;
 
   fp.intrinsics[0] = lidar.start_azimuth_angle_rad();
   fp.intrinsics[1] = lidar.rads_per_pixel_azimuth();
@@ -380,10 +418,9 @@ void VulkanTsdfMapper::upload_mask(const MaskImage* mask, int width, int height)
   std::memcpy(dst, mask->data.data(), std::min(num_pixels, mask->data.size()));
 }
 
-uint32_t VulkanTsdfMapper::gpu_exclusive_prefix_sum(
-    const vk::Buffer& in_buf,
-    const vk::Buffer& out_buf,
-    uint32_t count) const {
+uint32_t VulkanTsdfMapper::gpu_exclusive_prefix_sum(const vk::Buffer& in_buf,
+                                                    const vk::Buffer& out_buf,
+                                                    uint32_t count) const {
   if (count == 0u) {
     return 0u;
   }
@@ -392,12 +429,8 @@ uint32_t VulkanTsdfMapper::gpu_exclusive_prefix_sum(
   }
 
   const uint32_t num_groups = (count + 255u) / 256u;
-  ctx_.dispatch_sync(
-      pipe_prefix_block_,
-      {&in_buf, &out_buf, &buf_block_sums_},
-      &count,
-      sizeof(count),
-      num_groups);
+  ctx_.dispatch_sync(pipe_prefix_block_, {&in_buf, &out_buf, &buf_block_sums_}, &count,
+                     sizeof(count), num_groups);
 
   if (num_groups == 1u) {
     return *static_cast<const uint32_t*>(buf_block_sums_.mapped);
@@ -405,12 +438,9 @@ uint32_t VulkanTsdfMapper::gpu_exclusive_prefix_sum(
 
   uint32_t total = 0u;
   if (num_groups <= 256u) {
-    ctx_.dispatch_sync(
-        pipe_prefix_block_,
-        {&buf_block_sums_, &buf_block_sum_offsets_, &buf_dummy_sum_},
-        &num_groups,
-        sizeof(num_groups),
-        1u);
+    ctx_.dispatch_sync(pipe_prefix_block_,
+                       {&buf_block_sums_, &buf_block_sum_offsets_, &buf_dummy_sum_}, &num_groups,
+                       sizeof(num_groups), 1u);
     total = *static_cast<const uint32_t*>(buf_dummy_sum_.mapped);
   } else {
     // Fast UMA CPU exclusive scan over <= 4096 group sums.
@@ -422,21 +452,15 @@ uint32_t VulkanTsdfMapper::gpu_exclusive_prefix_sum(
     }
   }
 
-  ctx_.dispatch_sync(
-      pipe_prefix_add_,
-      {&out_buf, &buf_block_sum_offsets_},
-      &count,
-      sizeof(count),
-      num_groups);
+  ctx_.dispatch_sync(pipe_prefix_add_, {&out_buf, &buf_block_sum_offsets_}, &count, sizeof(count),
+                     num_groups);
 
   return total;
 }
 
-IntegrateStats VulkanTsdfMapper::integrate_depth(
-    const DepthImage& depth,
-    const Camera& camera,
-    const Transform& T_L_C,
-    const MaskImage* dynamic_mask) {
+IntegrateStats VulkanTsdfMapper::integrate_depth(const DepthImage& depth, const Camera& camera,
+                                                 const Transform& T_L_C,
+                                                 const MaskImage* dynamic_mask) {
   if (static_cast<uint32_t>(depth.width) > config_.max_image_width ||
       static_cast<uint32_t>(depth.height) > config_.max_image_height) {
     throw std::runtime_error("Depth image dimensions exceed pre-allocated GPU buffer.");
@@ -445,13 +469,13 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
   ++frame_id_;
   const bool has_mask = (dynamic_mask != nullptr && !dynamic_mask->empty());
 
-  // Preemptive growth before raycast_alloc when live utilization (excluding recycled free slots) >= 75%.
+  // Preemptive growth before raycast_alloc when live utilization (excluding recycled free slots) >=
+  // 75%.
   auto* alloc_state_mut = static_cast<AllocStateGpu*>(buf_alloc_state_.mapped);
   const uint32_t in_use_blocks =
       alloc_state_mut->allocated_blocks -
       std::min(alloc_state_mut->allocated_blocks, alloc_state_mut->free_count);
-  if (in_use_blocks >= (capacity_blocks_ * 3u) / 4u &&
-      capacity_blocks_ < hard_max_blocks_) {
+  if (in_use_blocks >= (capacity_blocks_ * 3u) / 4u && capacity_blocks_ < hard_max_blocks_) {
     grow_capacity(capacity_blocks_ + vk::kBlocksPerChunk);
   }
 
@@ -461,28 +485,28 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
     upload_mask(dynamic_mask, depth.width, depth.height);
   }
 
-  // Pass 1: 3D DDA raycast sparse block allocation into GPU hash map (with dynamic grow + rehash retry).
-  // Upstream view_calculator.cu L212-223: include border ray clamped to width-1 / height-1.
+  // Pass 1: 3D DDA raycast sparse block allocation into GPU hash map (with dynamic grow + rehash
+  // retry). Upstream view_calculator.cu L212-223: include border ray clamped to width-1 / height-1.
   const uint32_t stride =
       static_cast<uint32_t>(std::max(1, config_.integrator.raycast_subsampling_factor));
   const uint32_t ray_w = (static_cast<uint32_t>(depth.width) + stride - 1u) / stride +
                          ((static_cast<uint32_t>(depth.width) > 1u &&
-                           ((static_cast<uint32_t>(depth.width) - 1u) % stride != 0u)) ? 1u : 0u);
+                           ((static_cast<uint32_t>(depth.width) - 1u) % stride != 0u))
+                              ? 1u
+                              : 0u);
   const uint32_t ray_h = (static_cast<uint32_t>(depth.height) + stride - 1u) / stride +
                          ((static_cast<uint32_t>(depth.height) > 1u &&
-                           ((static_cast<uint32_t>(depth.height) - 1u) % stride != 0u)) ? 1u : 0u);
+                           ((static_cast<uint32_t>(depth.height) - 1u) % stride != 0u))
+                              ? 1u
+                              : 0u);
   double raycast_ms = 0.0;
   for (uint32_t attempt = 0u; attempt < 5u; ++attempt) {
     const uint32_t ovf_before = alloc_state_mut->overflow_count;
     const auto t_ray = ctx_.dispatch_sync(
         pipe_raycast_alloc_,
-        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-         &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
-        nullptr,
-        0u,
-        (ray_w + 15u) / 16u,
-        (ray_h + 15u) / 16u,
-        1u);
+        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_, &buf_block_meta_,
+         &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
+        nullptr, 0u, (ray_w + 15u) / 16u, (ray_h + 15u) / 16u, 1u);
     raycast_ms += (t_ray.gpu_ms >= 0.0) ? t_ray.gpu_ms : t_ray.host_ms;
 
     if (alloc_state_mut->overflow_count == ovf_before) {
@@ -538,55 +562,61 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
     // Fast path (<= 65,536 allocated blocks): single batched vkQueueSubmit.
     std::vector<vk::VulkanContext::BatchDispatchItem> batch;
     batch.reserve(5);
-    batch.push_back({
-        &pipe_mark_visible_,
-        {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-         &buf_visible_flags_, &buf_block_meta_},
-        make_pc(mark_pc, sizeof(mark_pc)),
-        (hash_capacity_ + 255u) / 256u, 1u, 1u});
-    batch.push_back({
-        &pipe_prefix_block_,
-        {&buf_visible_flags_, &buf_visible_offsets_, &buf_block_sums_},
-        make_pc(&allocated, sizeof(allocated)),
-        num_groups, 1u, 1u});
+    batch.push_back({&pipe_mark_visible_,
+                     {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_, &buf_visible_flags_,
+                      &buf_block_meta_},
+                     make_pc(mark_pc, sizeof(mark_pc)),
+                     (hash_capacity_ + 255u) / 256u,
+                     1u,
+                     1u});
+    batch.push_back({&pipe_prefix_block_,
+                     {&buf_visible_flags_, &buf_visible_offsets_, &buf_block_sums_},
+                     make_pc(&allocated, sizeof(allocated)),
+                     num_groups,
+                     1u,
+                     1u});
     if (num_groups > 1u) {
-      batch.push_back({
-          &pipe_prefix_block_,
-          {&buf_block_sums_, &buf_block_sum_offsets_, &buf_dummy_sum_},
-          make_pc(&num_groups, sizeof(num_groups)),
-          1u, 1u, 1u});
-      batch.push_back({
-          &pipe_prefix_add_,
-          {&buf_visible_offsets_, &buf_block_sum_offsets_},
-          make_pc(&allocated, sizeof(allocated)),
-          num_groups, 1u, 1u});
+      batch.push_back({&pipe_prefix_block_,
+                       {&buf_block_sums_, &buf_block_sum_offsets_, &buf_dummy_sum_},
+                       make_pc(&num_groups, sizeof(num_groups)),
+                       1u,
+                       1u,
+                       1u});
+      batch.push_back({&pipe_prefix_add_,
+                       {&buf_visible_offsets_, &buf_block_sum_offsets_},
+                       make_pc(&allocated, sizeof(allocated)),
+                       num_groups,
+                       1u,
+                       1u});
     }
-    batch.push_back({
-        &pipe_compact_,
-        {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
-        make_pc(&allocated, sizeof(allocated)),
-        num_groups, 1u, 1u});
+    batch.push_back({&pipe_compact_,
+                     {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
+                     make_pc(&allocated, sizeof(allocated)),
+                     num_groups,
+                     1u,
+                     1u});
 
     const auto t_compact = ctx_.dispatch_batch_sync(batch);
     compact_ms = (t_compact.gpu_ms >= 0.0) ? t_compact.gpu_ms : t_compact.host_ms;
-    visible_count = (num_groups > 1u)
-                        ? *static_cast<const uint32_t*>(buf_dummy_sum_.mapped)
-                        : *static_cast<const uint32_t*>(buf_block_sums_.mapped);
+    visible_count = (num_groups > 1u) ? *static_cast<const uint32_t*>(buf_dummy_sum_.mapped)
+                                      : *static_cast<const uint32_t*>(buf_block_sums_.mapped);
   } else {
     // Large-map path (> 65,536 allocated blocks, up to 1,048,576 blocks).
     std::vector<vk::VulkanContext::BatchDispatchItem> batch1;
     batch1.reserve(2);
-    batch1.push_back({
-        &pipe_mark_visible_,
-        {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-         &buf_visible_flags_, &buf_block_meta_},
-        make_pc(mark_pc, sizeof(mark_pc)),
-        (hash_capacity_ + 255u) / 256u, 1u, 1u});
-    batch1.push_back({
-        &pipe_prefix_block_,
-        {&buf_visible_flags_, &buf_visible_offsets_, &buf_block_sums_},
-        make_pc(&allocated, sizeof(allocated)),
-        num_groups, 1u, 1u});
+    batch1.push_back({&pipe_mark_visible_,
+                      {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_, &buf_visible_flags_,
+                       &buf_block_meta_},
+                      make_pc(mark_pc, sizeof(mark_pc)),
+                      (hash_capacity_ + 255u) / 256u,
+                      1u,
+                      1u});
+    batch1.push_back({&pipe_prefix_block_,
+                      {&buf_visible_flags_, &buf_visible_offsets_, &buf_block_sums_},
+                      make_pc(&allocated, sizeof(allocated)),
+                      num_groups,
+                      1u,
+                      1u});
     const auto t1 = ctx_.dispatch_batch_sync(batch1);
     compact_ms += (t1.gpu_ms >= 0.0) ? t1.gpu_ms : t1.host_ms;
 
@@ -599,16 +629,18 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
 
     std::vector<vk::VulkanContext::BatchDispatchItem> batch2;
     batch2.reserve(2);
-    batch2.push_back({
-        &pipe_prefix_add_,
-        {&buf_visible_offsets_, &buf_block_sum_offsets_},
-        make_pc(&allocated, sizeof(allocated)),
-        num_groups, 1u, 1u});
-    batch2.push_back({
-        &pipe_compact_,
-        {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
-        make_pc(&allocated, sizeof(allocated)),
-        num_groups, 1u, 1u});
+    batch2.push_back({&pipe_prefix_add_,
+                      {&buf_visible_offsets_, &buf_block_sum_offsets_},
+                      make_pc(&allocated, sizeof(allocated)),
+                      num_groups,
+                      1u,
+                      1u});
+    batch2.push_back({&pipe_compact_,
+                      {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
+                      make_pc(&allocated, sizeof(allocated)),
+                      num_groups,
+                      1u,
+                      1u});
     const auto t2 = ctx_.dispatch_batch_sync(batch2);
     compact_ms += (t2.gpu_ms >= 0.0) ? t2.gpu_ms : t2.host_ms;
   }
@@ -622,15 +654,11 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
   }
 
   // Pass 3: Projective Gather TSDF integration (1 workgroup = 256 threads x 2 voxels = 1 block).
-  const auto t_tsdf = ctx_.dispatch_sync(
-      pipe_tsdf_integrate_,
-      {&buf_depth_, &buf_mask_, &buf_visible_slots_, &buf_block_meta_,
-       &tsdf_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
-      nullptr,
-      0u,
-      visible_count,
-      1u,
-      1u);
+  const auto t_tsdf =
+      ctx_.dispatch_sync(pipe_tsdf_integrate_,
+                         {&buf_depth_, &buf_mask_, &buf_visible_slots_, &buf_block_meta_,
+                          &tsdf_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
+                         nullptr, 0u, visible_count, 1u, 1u);
   stats.tsdf_ms = (t_tsdf.gpu_ms >= 0.0) ? t_tsdf.gpu_ms : t_tsdf.host_ms;
 
   // Mark updated slots as dirty for incremental meshing (upstream BlocksToUpdateTracker).
@@ -646,12 +674,9 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
   return stats;
 }
 
-double VulkanTsdfMapper::integrate_color(
-    const ColorImage& color,
-    const DepthImage& depth,
-    const Camera& camera,
-    const Transform& T_L_C,
-    const MaskImage* dynamic_mask) {
+double VulkanTsdfMapper::integrate_color(const ColorImage& color, const DepthImage& depth,
+                                         const Camera& camera, const Transform& T_L_C,
+                                         const MaskImage* dynamic_mask) {
   if (color.empty()) {
     return 0.0;
   }
@@ -662,11 +687,10 @@ double VulkanTsdfMapper::integrate_color(
     throw std::runtime_error("Input color/depth image exceeds configured max_image dimensions.");
   }
   const bool has_mask = (dynamic_mask != nullptr && !dynamic_mask->empty());
-  const bool pose_changed =
-      !has_last_depth_pose_ ||
-      std::abs(T_L_C.t.x - last_depth_pose_.t.x) > 1e-3f ||
-      std::abs(T_L_C.t.y - last_depth_pose_.t.y) > 1e-3f ||
-      std::abs(T_L_C.t.z - last_depth_pose_.t.z) > 1e-3f;
+  const bool pose_changed = !has_last_depth_pose_ ||
+                            std::abs(T_L_C.t.x - last_depth_pose_.t.x) > 1e-3f ||
+                            std::abs(T_L_C.t.y - last_depth_pose_.t.y) > 1e-3f ||
+                            std::abs(T_L_C.t.z - last_depth_pose_.t.z) > 1e-3f;
 
   if (pose_changed && !depth.empty()) {
     // Recompute visible blocks for the color camera pose when it differs from the last depth pose.
@@ -677,31 +701,32 @@ double VulkanTsdfMapper::integrate_color(
         static_cast<uint32_t>(std::max(1, config_.integrator.raycast_subsampling_factor));
     const uint32_t ray_w = (static_cast<uint32_t>(depth.width) + stride - 1u) / stride +
                            ((static_cast<uint32_t>(depth.width) > 1u &&
-                             ((static_cast<uint32_t>(depth.width) - 1u) % stride != 0u)) ? 1u : 0u);
+                             ((static_cast<uint32_t>(depth.width) - 1u) % stride != 0u))
+                                ? 1u
+                                : 0u);
     const uint32_t ray_h = (static_cast<uint32_t>(depth.height) + stride - 1u) / stride +
                            ((static_cast<uint32_t>(depth.height) > 1u &&
-                             ((static_cast<uint32_t>(depth.height) - 1u) % stride != 0u)) ? 1u : 0u);
-    ctx_.dispatch_sync(
-        pipe_raycast_alloc_,
-        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-         &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
-        nullptr, 0u, (ray_w + 15u) / 16u, (ray_h + 15u) / 16u, 1u);
+                             ((static_cast<uint32_t>(depth.height) - 1u) % stride != 0u))
+                                ? 1u
+                                : 0u);
+    ctx_.dispatch_sync(pipe_raycast_alloc_,
+                       {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+                        &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
+                       nullptr, 0u, (ray_w + 15u) / 16u, (ray_h + 15u) / 16u, 1u);
     const auto* alloc_state = static_cast<const AllocStateGpu*>(buf_alloc_state_.mapped);
     const uint32_t allocated = std::min(alloc_state->allocated_blocks, capacity_blocks_);
     if (allocated > 0u) {
       std::memset(buf_visible_flags_.mapped, 0, static_cast<size_t>(allocated) * sizeof(uint32_t));
       const uint32_t mark_pc[3] = {hash_capacity_, frame_id_, capacity_blocks_};
-      ctx_.dispatch_sync(
-          pipe_mark_visible_,
-          {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-           &buf_visible_flags_, &buf_block_meta_},
-          mark_pc, sizeof(mark_pc), (hash_capacity_ + 255u) / 256u);
+      ctx_.dispatch_sync(pipe_mark_visible_,
+                         {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+                          &buf_visible_flags_, &buf_block_meta_},
+                         mark_pc, sizeof(mark_pc), (hash_capacity_ + 255u) / 256u);
       const uint32_t vis_cnt =
           gpu_exclusive_prefix_sum(buf_visible_flags_, buf_visible_offsets_, allocated);
-      ctx_.dispatch_sync(
-          pipe_compact_,
-          {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
-          &allocated, sizeof(allocated), (allocated + 255u) / 256u);
+      ctx_.dispatch_sync(pipe_compact_,
+                         {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
+                         &allocated, sizeof(allocated), (allocated + 255u) / 256u);
       last_visible_count_ = vis_cnt;
     }
   } else {
@@ -721,19 +746,14 @@ double VulkanTsdfMapper::integrate_color(
 
   const auto t = ctx_.dispatch_sync(
       pipe_color_integrate_,
-      {&buf_color_, &buf_depth_, &buf_mask_, &buf_visible_slots_,
-       &buf_block_meta_, &tsdf_pool_.chunk_ptrs_buffer(), &color_pool_.chunk_ptrs_buffer(),
-       &buf_frame_params_},
-      nullptr,
-      0u,
-      last_visible_count_,
-      1u,
-      1u);
+      {&buf_color_, &buf_depth_, &buf_mask_, &buf_visible_slots_, &buf_block_meta_,
+       &tsdf_pool_.chunk_ptrs_buffer(), &color_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
+      nullptr, 0u, last_visible_count_, 1u, 1u);
   return (t.gpu_ms >= 0.0) ? t.gpu_ms : t.host_ms;
 }
 
-uint32_t VulkanTsdfMapper::decay_blocks(
-    const Vec3f& robot_pos_m, float decay_radius_m, uint32_t max_age_frames) {
+uint32_t VulkanTsdfMapper::decay_blocks(const Vec3f& robot_pos_m, float decay_radius_m,
+                                        uint32_t max_age_frames) {
   last_evicted_slots_.clear();
   auto* alloc_state = static_cast<AllocStateGpu*>(buf_alloc_state_.mapped);
   const uint32_t evicted_before = alloc_state->evicted_count;
@@ -746,23 +766,17 @@ uint32_t VulkanTsdfMapper::decay_blocks(
     uint32_t max_age_frames;
     float block_size_m;
   } pc{
-      robot_pos_m.x,
-      robot_pos_m.y,
-      robot_pos_m.z,
-      (decay_radius_m > 0.0f) ? (decay_radius_m * decay_radius_m) : -1.0f,
-      hash_capacity_,
-      frame_id_,
-      max_age_frames,
-      block_size_from_voxel_size(config_.voxel_size_m),
+      robot_pos_m.x,  robot_pos_m.y,
+      robot_pos_m.z,  (decay_radius_m > 0.0f) ? (decay_radius_m * decay_radius_m) : -1.0f,
+      hash_capacity_, frame_id_,
+      max_age_frames, block_size_from_voxel_size(config_.voxel_size_m),
   };
 
   ctx_.dispatch_sync(
       pipe_block_decay_,
-      {&buf_hash_keys_, &buf_hash_values_, &buf_block_meta_, &buf_alloc_state_,
-       &buf_free_slots_, &tsdf_pool_.chunk_ptrs_buffer(), &color_pool_.chunk_ptrs_buffer()},
-      &pc,
-      sizeof(pc),
-      (hash_capacity_ + 255u) / 256u);
+      {&buf_hash_keys_, &buf_hash_values_, &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_,
+       &tsdf_pool_.chunk_ptrs_buffer(), &color_pool_.chunk_ptrs_buffer()},
+      &pc, sizeof(pc), (hash_capacity_ + 255u) / 256u);
 
   const uint32_t evicted = alloc_state->evicted_count - evicted_before;
   if (evicted > 0u) {
@@ -781,17 +795,14 @@ uint32_t VulkanTsdfMapper::decay_blocks(
   return evicted;
 }
 
-uint32_t VulkanTsdfMapper::decay_tsdf(
-    float decay_factor,
-    float weight_threshold,
-    bool deallocate_decayed_blocks,
-    uint32_t exclude_frames) {
+uint32_t VulkanTsdfMapper::decay_tsdf(float decay_factor, float weight_threshold,
+                                      bool deallocate_decayed_blocks, uint32_t exclude_frames) {
   last_evicted_slots_.clear();
   const auto active_slots = collect_active_slots();
   if (active_slots.empty()) {
     return 0u;
   }
-  const uint32_t count = static_cast<uint32_t>(active_slots.size());
+  const auto count = static_cast<uint32_t>(active_slots.size());
   // Reuse buf_visible_slots_ and buf_visible_flags_ (both sized to capacity_blocks_).
   std::memcpy(buf_visible_slots_.mapped, active_slots.data(), count * sizeof(uint32_t));
 
@@ -805,9 +816,7 @@ uint32_t VulkanTsdfMapper::decay_tsdf(
   ctx_.dispatch_sync(
       pipe_tsdf_decay_,
       {&buf_visible_slots_, &buf_block_meta_, &tsdf_pool_.chunk_ptrs_buffer(), &buf_visible_flags_},
-      &pc,
-      sizeof(pc),
-      count);
+      &pc, sizeof(pc), count);
 
   if (!deallocate_decayed_blocks) {
     return 0u;
@@ -829,12 +838,11 @@ uint32_t VulkanTsdfMapper::decay_tsdf(
     const Index3D bidx = block_index_for_slot(slot);
 
     // Pack key matching block_common.glsl pack_block_key().
-    if (bidx.x >= -512 && bidx.x <= 511 && bidx.y >= -512 && bidx.y <= 511 &&
-        bidx.z >= -512 && bidx.z <= 511) {
-      const uint32_t key =
-          (static_cast<uint32_t>(bidx.x + 512) & 0x3FFu) |
-          ((static_cast<uint32_t>(bidx.y + 512) & 0x3FFu) << 10u) |
-          ((static_cast<uint32_t>(bidx.z + 512) & 0x3FFu) << 20u);
+    if (bidx.x >= -512 && bidx.x <= 511 && bidx.y >= -512 && bidx.y <= 511 && bidx.z >= -512 &&
+        bidx.z <= 511) {
+      const uint32_t key = (static_cast<uint32_t>(bidx.x + 512) & 0x3FFu) |
+                           ((static_cast<uint32_t>(bidx.y + 512) & 0x3FFu) << 10u) |
+                           ((static_cast<uint32_t>(bidx.z + 512) & 0x3FFu) << 20u);
       uint32_t h = key;
       h ^= h >> 16u;
       h *= 0x7feb352du;
@@ -876,11 +884,9 @@ std::vector<Index3D> VulkanTsdfMapper::consume_cleared_block_indices() {
   return out;
 }
 
-IntegrateStats VulkanTsdfMapper::integrate_lidar(
-    const DepthImage& range_image,
-    const Lidar& lidar,
-    const Transform& T_L_C,
-    float max_integration_distance_m) {
+IntegrateStats VulkanTsdfMapper::integrate_lidar(const DepthImage& range_image, const Lidar& lidar,
+                                                 const Transform& T_L_C,
+                                                 float max_integration_distance_m) {
   IntegrateStats stats{};
   if (range_image.empty()) {
     return stats;
@@ -912,13 +918,10 @@ IntegrateStats VulkanTsdfMapper::integrate_lidar(
     const uint32_t ovf_before = alloc_state_mut->overflow_count;
     const auto t_ray = ctx_.dispatch_sync(
         pipe_raycast_alloc_lidar_,
-        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-         &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
-        nullptr,
-        0u,
-        (static_cast<uint32_t>(range_image.width) + 15u) / 16u,
-        (static_cast<uint32_t>(range_image.height) + 15u) / 16u,
-        1u);
+        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_, &buf_block_meta_,
+         &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
+        nullptr, 0u, (static_cast<uint32_t>(range_image.width) + 15u) / 16u,
+        (static_cast<uint32_t>(range_image.height) + 15u) / 16u, 1u);
     raycast_ms += (t_ray.gpu_ms >= 0.0) ? t_ray.gpu_ms : t_ray.host_ms;
     if (alloc_state_mut->overflow_count == ovf_before) {
       break;
@@ -952,18 +955,16 @@ IntegrateStats VulkanTsdfMapper::integrate_lidar(
   // Compact visible blocks touched on this frame_id_.
   std::memset(buf_visible_flags_.mapped, 0, static_cast<size_t>(allocated) * sizeof(uint32_t));
   const uint32_t mark_pc[3] = {hash_capacity_, frame_id_, capacity_blocks_};
-  const auto t_mark = ctx_.dispatch_sync(
-      pipe_mark_visible_,
-      {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
-       &buf_visible_flags_, &buf_block_meta_},
-      mark_pc, sizeof(mark_pc), (hash_capacity_ + 255u) / 256u);
+  const auto t_mark = ctx_.dispatch_sync(pipe_mark_visible_,
+                                         {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+                                          &buf_visible_flags_, &buf_block_meta_},
+                                         mark_pc, sizeof(mark_pc), (hash_capacity_ + 255u) / 256u);
   const uint32_t visible_count =
       gpu_exclusive_prefix_sum(buf_visible_flags_, buf_visible_offsets_, allocated);
   const uint32_t num_groups = (allocated + 255u) / 256u;
   const auto t_comp = ctx_.dispatch_sync(
-      pipe_compact_,
-      {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
-      &allocated, sizeof(allocated), num_groups);
+      pipe_compact_, {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_}, &allocated,
+      sizeof(allocated), num_groups);
   stats.compact_ms = ((t_mark.gpu_ms >= 0.0) ? t_mark.gpu_ms : t_mark.host_ms) +
                      ((t_comp.gpu_ms >= 0.0) ? t_comp.gpu_ms : t_comp.host_ms);
   last_visible_count_ = visible_count;
@@ -972,11 +973,10 @@ IntegrateStats VulkanTsdfMapper::integrate_lidar(
     return stats;
   }
 
-  const auto t_tsdf = ctx_.dispatch_sync(
-      pipe_tsdf_integrate_lidar_,
-      {&buf_depth_, &buf_visible_slots_, &buf_block_meta_,
-       &tsdf_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
-      nullptr, 0u, visible_count);
+  const auto t_tsdf = ctx_.dispatch_sync(pipe_tsdf_integrate_lidar_,
+                                         {&buf_depth_, &buf_visible_slots_, &buf_block_meta_,
+                                          &tsdf_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
+                                         nullptr, 0u, visible_count);
   stats.tsdf_ms = (t_tsdf.gpu_ms >= 0.0) ? t_tsdf.gpu_ms : t_tsdf.host_ms;
 
   const auto* vis = static_cast<const uint32_t*>(buf_visible_slots_.mapped);
@@ -1005,8 +1005,8 @@ uint32_t VulkanTsdfMapper::allocated_block_count() const {
   return std::min(alloc_state->allocated_blocks, capacity_blocks_);
 }
 
-std::vector<uint32_t> VulkanTsdfMapper::collect_active_slots(
-    Index3D* min_block_out, Index3D* max_block_out) const {
+std::vector<uint32_t> VulkanTsdfMapper::collect_active_slots(Index3D* min_block_out,
+                                                             Index3D* max_block_out) const {
   const auto* keys = static_cast<const uint32_t*>(buf_hash_keys_.mapped);
   const auto* vals = static_cast<const uint32_t*>(buf_hash_values_.mapped);
   const auto* metas = static_cast<const BlockMetaGpu*>(buf_block_meta_.mapped);
@@ -1017,9 +1017,11 @@ std::vector<uint32_t> VulkanTsdfMapper::collect_active_slots(
   Index3D max_b{0, 0, 0};
 
   for (uint32_t i = 0u; i < hash_capacity_; ++i) {
-    if (keys[i] >= kTombstoneKey) continue;
+    if (keys[i] >= kTombstoneKey)
+      continue;
     const uint32_t slot = vals[i];
-    if (slot >= capacity_blocks_) continue;
+    if (slot >= capacity_blocks_)
+      continue;
     slots.push_back(slot);
     const Index3D bidx{metas[slot].bx, metas[slot].by, metas[slot].bz};
     if (!has_any) {
@@ -1036,8 +1038,10 @@ std::vector<uint32_t> VulkanTsdfMapper::collect_active_slots(
     }
   }
 
-  if (min_block_out != nullptr) *min_block_out = min_b;
-  if (max_block_out != nullptr) *max_block_out = max_b;
+  if (min_block_out != nullptr)
+    *min_block_out = min_b;
+  if (max_block_out != nullptr)
+    *max_block_out = max_b;
   return slots;
 }
 
@@ -1075,10 +1079,8 @@ void VulkanTsdfMapper::download_tsdf_layer(TsdfLayer& out_layer) const {
     }
     const Index3D bidx{metas[slot].bx, metas[slot].by, metas[slot].bz};
     auto* blk = out_layer.allocate_block(bidx);
-    std::memcpy(
-        blk->voxels.data(),
-        tsdf_pool_.slot_raw_ptr(slot),
-        kVoxelsPerBlock * sizeof(TsdfVoxel));
+    std::memcpy(blk->voxels.data(), tsdf_pool_.slot_raw_ptr(slot),
+                kVoxelsPerBlock * sizeof(TsdfVoxel));
   }
 }
 
@@ -1098,10 +1100,8 @@ void VulkanTsdfMapper::download_color_layer(ColorLayer& out_layer) const {
     }
     const Index3D bidx{metas[slot].bx, metas[slot].by, metas[slot].bz};
     auto* blk = out_layer.allocate_block(bidx);
-    std::memcpy(
-        blk->voxels.data(),
-        color_pool_.slot_raw_ptr(slot),
-        kVoxelsPerBlock * sizeof(ColorVoxel));
+    std::memcpy(blk->voxels.data(), color_pool_.slot_raw_ptr(slot),
+                kVoxelsPerBlock * sizeof(ColorVoxel));
   }
 }
 

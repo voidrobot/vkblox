@@ -64,11 +64,11 @@ int main(int argc, char** argv) {
       const size_t n = std::min(max_frames, loader.num_frames());
       for (size_t i = 0; i < n; ++i) {
         auto frame = loader.load_frame(i);
-        total_tsdf_updates += qublox::cpu_ref::integrate_depth_tsdf(
-            frame.depth, frame.camera, frame.T_L_C, tsdf_cfg, tsdf);
+        total_tsdf_updates += qublox::cpu_ref::integrate_depth_tsdf(frame.depth, frame.camera,
+                                                                    frame.T_L_C, tsdf_cfg, tsdf);
         if (!frame.color.empty()) {
-          qublox::cpu_ref::integrate_color(
-              frame.color, frame.depth, frame.camera, frame.T_L_C, tsdf_cfg, tsdf, colors);
+          qublox::cpu_ref::integrate_color(frame.color, frame.depth, frame.camera, frame.T_L_C,
+                                           tsdf_cfg, tsdf, colors);
         }
         ++integrated_frames;
       }
@@ -77,11 +77,11 @@ int main(int argc, char** argv) {
       const size_t n = std::min(max_frames, loader.num_frames());
       for (size_t i = 0; i < n; ++i) {
         auto frame = loader.load_frame(i);
-        total_tsdf_updates += qublox::cpu_ref::integrate_depth_tsdf(
-            frame.depth, frame.camera, frame.T_L_C, tsdf_cfg, tsdf);
+        total_tsdf_updates += qublox::cpu_ref::integrate_depth_tsdf(frame.depth, frame.camera,
+                                                                    frame.T_L_C, tsdf_cfg, tsdf);
         if (!frame.color.empty()) {
-          qublox::cpu_ref::integrate_color(
-              frame.color, frame.depth, frame.camera, frame.T_L_C, tsdf_cfg, tsdf, colors);
+          qublox::cpu_ref::integrate_color(frame.color, frame.depth, frame.camera, frame.T_L_C,
+                                           tsdf_cfg, tsdf, colors);
         }
         ++integrated_frames;
       }

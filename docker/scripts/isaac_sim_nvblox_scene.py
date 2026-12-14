@@ -29,7 +29,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--scene",
         default="/Isaac/Samples/NvBlox/nvblox_sample_scene.usd",
-        help="Asset-root-relative USD path (default: /Isaac/Samples/NvBlox/nvblox_sample_scene.usd).",
+        help=(
+            "Asset-root-relative USD path "
+            "(default: /Isaac/Samples/NvBlox/nvblox_sample_scene.usd)."
+        ),
     )
     parser.add_argument(
         "--no-people",
@@ -57,13 +60,19 @@ def parse_args() -> argparse.Namespace:
         "--camera-hz",
         type=float,
         default=20.0,
-        help="Front camera OmniSensorAPI omni:sensor:tickRate in Hz (default: 20.0; preserves full RTX quality).",
+        help=(
+            "Front camera OmniSensorAPI omni:sensor:tickRate in Hz "
+            "(default: 20.0; preserves full RTX quality)."
+        ),
     )
     parser.add_argument(
         "--render-hz",
         type=float,
         default=30.0,
-        help="Target rendering frequency in Hz decoupled from 60 Hz physics (default: 30.0 => 2 physics substeps/render for RTF 1.0).",
+        help=(
+            "Target rendering frequency in Hz decoupled from 60 Hz physics "
+            "(default: 30.0 => 2 physics substeps/render for RTF 1.0)."
+        ),
     )
     parser.add_argument(
         "--no-autoplay",
@@ -138,7 +147,11 @@ def main() -> int:
     humans_prim = stage.GetPrimAtPath("/World/Humans")
     if humans_prim and humans_prim.IsValid():
         humans_prim.SetActive(False)
-        print("[qublox-sim] Disabled legacy /World/Humans (replacing with Isaac Sim 6.2.0 Actor SDG characters).", flush=True)
+        print(
+            "[qublox-sim] Disabled legacy /World/Humans "
+            "(replacing with Isaac Sim 6.2.0 Actor SDG characters).",
+            flush=True,
+        )
 
     if not args.no_people:
         try:
@@ -184,11 +197,36 @@ def main() -> int:
 
             # Replace all 5 warehouse humans at their original corridor regions with patrol routes
             pedestrian_specs = [
-                ("worker_main_east", (0.45, 4.4, 0.0), [(0.45, 13.0, 0.0), (0.45, 3.0, 0.0)], (0.8, 1.0)),
-                ("worker_main_west", (-0.55, 6.2, 0.0), [(-0.55, 3.5, 0.0), (-0.55, 12.5, 0.0)], (0.75, 0.95)),
-                ("worker_mid_aisle", (-4.40, 4.1, 0.0), [(-4.40, 12.5, 0.0), (-4.40, 3.0, 0.0)], (0.75, 0.95)),
-                ("worker_north_west", (-8.68, 25.2, 0.0), [(-8.68, 25.2, 0.0), (-2.0, 25.2, 0.0)], (0.75, 0.95)),
-                ("worker_north_mid", (-6.81, 26.2, 0.0), [(-6.81, 26.2, 0.0), (-6.81, 18.0, 0.0)], (0.75, 0.95)),
+                (
+                    "worker_main_east",
+                    (0.45, 4.4, 0.0),
+                    [(0.45, 13.0, 0.0), (0.45, 3.0, 0.0)],
+                    (0.8, 1.0),
+                ),
+                (
+                    "worker_main_west",
+                    (-0.55, 6.2, 0.0),
+                    [(-0.55, 3.5, 0.0), (-0.55, 12.5, 0.0)],
+                    (0.75, 0.95),
+                ),
+                (
+                    "worker_mid_aisle",
+                    (-4.40, 4.1, 0.0),
+                    [(-4.40, 12.5, 0.0), (-4.40, 3.0, 0.0)],
+                    (0.75, 0.95),
+                ),
+                (
+                    "worker_north_west",
+                    (-8.68, 25.2, 0.0),
+                    [(-8.68, 25.2, 0.0), (-2.0, 25.2, 0.0)],
+                    (0.75, 0.95),
+                ),
+                (
+                    "worker_north_mid",
+                    (-6.81, 26.2, 0.0),
+                    [(-6.81, 26.2, 0.0), (-6.81, 18.0, 0.0)],
+                    (0.75, 0.95),
+                ),
             ]
 
             skel_paths = []
@@ -225,7 +263,9 @@ def main() -> int:
                     sr.ApplyAPI(IRA_CHARACTER_API)
                     patrol_prim = stage.DefinePrim(f"{sr.GetPath()}/patrol", PATROL_PRIM_TYPE)
                     patrol_prim.GetAttribute(PATROL_SPEED_RANGE).Set(Gf.Vec2f(*speed_range))
-                    patrol_prim.GetAttribute(PATROL_PATH_POINTS).Set([Gf.Vec3f(*pt) for pt in waypoints])
+                    patrol_prim.GetAttribute(PATROL_PATH_POINTS).Set(
+                        [Gf.Vec3f(*pt) for pt in waypoints]
+                    )
                     sr.GetRelationship(METRO_AGENT_ROUTINES).SetTargets([patrol_prim.GetPath()])
                     skel_paths.append(name)
                 for prim in Usd.PrimRange(c_prim):
@@ -237,8 +277,9 @@ def main() -> int:
             inav = nav.acquire_interface()
             inav.start_navmesh_baking_and_wait()
             print(
-                f"[qublox-sim] Spawned {len(skel_paths)} official 6.2.0 walking pedestrians ({skel_paths}), "
-                f"NavMesh={inav.get_navmesh() is not None}, 'person' labels={tagged}.",
+                f"[qublox-sim] Spawned {len(skel_paths)} official 6.2.0 walking pedestrians "
+                f"({skel_paths}), NavMesh={inav.get_navmesh() is not None}, "
+                f"'person' labels={tagged}.",
                 flush=True,
             )
         except Exception as exc:
@@ -249,7 +290,10 @@ def main() -> int:
     # while keeping front_hawk/left and the 3D RTX LiDAR (XT_32) active.
     robot_root = "/World/carter_nvblox_ros"
     keep_render_products = {
-        f"{robot_root}/chassis_link/sensors/front_hawk/left/ROS_Camera_Left/left_camera_render_product",
+        (
+            f"{robot_root}/chassis_link/sensors/front_hawk/left/"
+            "ROS_Camera_Left/left_camera_render_product"
+        ),
         f"{robot_root}/chassis_link/sensors/XT_32/ROS_LidarRTX/RenderProduct",
     }
     active_rps = []
@@ -259,10 +303,14 @@ def main() -> int:
         for prim in Usd.PrimRange(robot_prim):
             en_attr = prim.GetAttribute("inputs:enabled")
             if en_attr and en_attr.IsValid() and (
-                "render_product" in prim.GetName().lower() or "renderproduct" in prim.GetName().lower()
+                "render_product" in prim.GetName().lower()
+                or "renderproduct" in prim.GetName().lower()
             ):
                 p_str = str(prim.GetPath())
-                if p_str in keep_render_products or "lidar" in p_str.lower() and "xt_32" in p_str.lower():
+                if (
+                    p_str in keep_render_products
+                    or ("lidar" in p_str.lower() and "xt_32" in p_str.lower())
+                ):
                     active_rps.append(p_str)
                 else:
                     en_attr.Set(False)
@@ -295,7 +343,8 @@ def main() -> int:
             if tick_attr and tick_attr.IsValid():
                 tick_attr.Set(args.camera_hz)
         print(
-            f"[qublox-sim] front_hawk/left/camera_left: projection=pinhole, tickRate={args.camera_hz} Hz (full RTX quality).",
+            "[qublox-sim] front_hawk/left/camera_left: projection=pinhole, "
+            f"tickRate={args.camera_hz} Hz (full RTX quality).",
             flush=True,
         )
 
@@ -331,7 +380,10 @@ def main() -> int:
                     ("left_camera_publish_semantics.inputs:nodeNamespace", "front_stereo_camera"),
                     ("left_camera_publish_semantics.inputs:topicName", "semantics/ground_truth"),
                     ("left_camera_publish_semantics.inputs:enableSemanticLabels", True),
-                    ("left_camera_publish_semantics.inputs:semanticLabelsTopicName", "semantics/semantic_labels"),
+                    (
+                        "left_camera_publish_semantics.inputs:semanticLabelsTopicName",
+                        "semantics/semantic_labels",
+                    ),
                     ("left_camera_publish_semantics.inputs:resetSimulationTimeOnStop", True),
                 ],
             },
@@ -355,7 +407,8 @@ def main() -> int:
                         if dst_attr.is_valid():
                             og.Controller.connect(upstream, dst_attr)
         print(
-            f"[qublox-sim] Configured front_hawk/left ({args.width}x{args.height}) with RGB + CameraInfo + Depth + Semantics.",
+            f"[qublox-sim] Configured front_hawk/left ({args.width}x{args.height}) "
+            "with RGB + CameraInfo + Depth + Semantics.",
             flush=True,
         )
     else:
@@ -369,7 +422,8 @@ def main() -> int:
     sim_context = SimulationContext(physics_dt=physics_dt, rendering_dt=rendering_dt)
     sim_context.initialize_physics()
     print(
-        f"[qublox-sim] SimulationContext configured: physics_dt=1/60s, rendering_dt=1/{args.render_hz:.0f}s (target RTF=1.0).",
+        "[qublox-sim] SimulationContext configured: physics_dt=1/60s, "
+        f"rendering_dt=1/{args.render_hz:.0f}s (target RTF=1.0).",
         flush=True,
     )
 
@@ -397,7 +451,10 @@ def main() -> int:
         while sim_app.is_running():
             if reset_requested:
                 reset_requested = False
-                print("[qublox-sim] SIGUSR1 received: resetting simulation (stop -> play)...", flush=True)
+                print(
+                    "[qublox-sim] SIGUSR1 received: resetting simulation (stop -> play)...",
+                    flush=True,
+                )
                 sim_context.stop()
                 for _ in range(5):
                     sim_app.update()
@@ -408,7 +465,8 @@ def main() -> int:
                     f.write(f"{reset_seq}\n")
                 next_wall = time.perf_counter()
                 print(
-                    f"[qublox-sim] Simulation reset #{reset_seq} complete (timeline playing from t=0).",
+                    f"[qublox-sim] Simulation reset #{reset_seq} complete "
+                    "(timeline playing from t=0).",
                     flush=True,
                 )
             if sim_context.is_playing():

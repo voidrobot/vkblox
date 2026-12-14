@@ -10,6 +10,8 @@
 #include "qublox/vulkan/vk_context.hpp"
 #include "qublox_ros_common/conversions.hpp"
 
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <qublox_msgs/msg/distance_map_slice.hpp>
 #include <qublox_msgs/msg/mesh.hpp>
@@ -19,8 +21,6 @@
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
-#include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_listener.h>
 #include <visualization_msgs/msg/marker.hpp>
 
 #include <chrono>
@@ -88,14 +88,13 @@ class QubloxNode : public rclcpp::Node {
   void on_tsdf_decay_timer();
   void on_dyn_decay_timer();
   void on_clear_map_timer();
-  void on_save_ply(
-      const std::shared_ptr<qublox_msgs::srv::FilePath::Request> req,
-      std::shared_ptr<qublox_msgs::srv::FilePath::Response> res);
+  void on_save_ply(const std::shared_ptr<qublox_msgs::srv::FilePath::Request>& req,
+                   const std::shared_ptr<qublox_msgs::srv::FilePath::Response>& res);
 
-  std::shared_ptr<const MaskImage> find_matching_mask_locked(
-      const CameraStream& stream, const rclcpp::Time& stamp) const;
-  std::shared_ptr<const DepthImage> find_matching_depth_locked(
-      const CameraStream& stream, const rclcpp::Time& stamp) const;
+  std::shared_ptr<const MaskImage> find_matching_mask_locked(const CameraStream& stream,
+                                                             const rclcpp::Time& stamp) const;
+  std::shared_ptr<const DepthImage> find_matching_depth_locked(const CameraStream& stream,
+                                                               const rclcpp::Time& stamp) const;
 
   // Parameters (aligned with upstream isaac_ros_nvblox node_params.hpp & nvblox_base.yaml)
   std::string global_frame_ = "odom";

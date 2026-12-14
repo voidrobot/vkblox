@@ -140,20 +140,16 @@ class VulkanContext {
   Buffer import_dmabuf_storage_buffer(int dmabuf_fd, VkDeviceSize size) const;
   void destroy_buffer(Buffer& buffer) const;
 
-  ComputePipeline create_compute_pipeline(
-      const std::filesystem::path& spv_path,
-      uint32_t storage_buffer_binding_count,
-      uint32_t push_constant_size) const;
+  ComputePipeline create_compute_pipeline(const std::filesystem::path& spv_path,
+                                          uint32_t storage_buffer_binding_count,
+                                          uint32_t push_constant_size) const;
   void destroy_compute_pipeline(ComputePipeline& pipeline) const;
 
-  DispatchTiming dispatch_sync(
-      const ComputePipeline& pipeline,
-      const std::vector<const Buffer*>& buffers,
-      const void* push_constants,
-      uint32_t push_constant_size,
-      uint32_t group_count_x,
-      uint32_t group_count_y = 1,
-      uint32_t group_count_z = 1) const;
+  DispatchTiming dispatch_sync(const ComputePipeline& pipeline,
+                               const std::vector<const Buffer*>& buffers,
+                               const void* push_constants, uint32_t push_constant_size,
+                               uint32_t group_count_x, uint32_t group_count_y = 1,
+                               uint32_t group_count_z = 1) const;
 
   // Batches multiple compute dispatches into a single command buffer + single vkQueueSubmit
   // with COMPUTE->COMPUTE memory barriers between steps (eliminates per-dispatch fence overhead).

@@ -58,11 +58,8 @@ struct WeldedKeyHash {
   }
 };
 
-void populate_triangle_mesh(
-    const MeshVertexGpu* src,
-    size_t nverts,
-    bool weld_vertices,
-    io::TriangleMesh& dst) {
+void populate_triangle_mesh(const MeshVertexGpu* src, size_t nverts, bool weld_vertices,
+                            io::TriangleMesh& dst) {
   dst.vertices.clear();
   dst.normals.clear();
   dst.rgba_colors.clear();
@@ -100,7 +97,7 @@ void populate_triangle_mesh(
     if (it != map.end()) {
       dst.indices[i] = it->second;
     } else {
-      const uint32_t idx = static_cast<uint32_t>(dst.vertices.size());
+      const auto idx = static_cast<uint32_t>(dst.vertices.size());
       map.emplace(key, idx);
       dst.vertices.push_back({v.px, v.py, v.pz});
       dst.normals.push_back({v.nx, v.ny, v.nz});
@@ -116,14 +113,14 @@ void populate_triangle_mesh(
 
 VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_t initial_blocks)
     : ctx_(ctx), capacity_blocks_(initial_blocks == 0u ? vk::kBlocksPerChunk : initial_blocks) {
-  pipe_init_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("esdf/esdf_init.comp.spv"), 3, 12);
-  pipe_sweep_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("esdf/esdf_sweep_block.comp.spv"), 2, 4);
+  pipe_init_ =
+      ctx_.create_compute_pipeline(vk::resolve_shader_path("esdf/esdf_init.comp.spv"), 3, 12);
+  pipe_sweep_ =
+      ctx_.create_compute_pipeline(vk::resolve_shader_path("esdf/esdf_sweep_block.comp.spv"), 2, 4);
   pipe_propagate_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_propagate_neighbors.comp.spv"), 6, 20);
-  pipe_slice_2d_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("esdf/esdf_slice_2d.comp.spv"), 4, 44);
+  pipe_slice_2d_ =
+      ctx_.create_compute_pipeline(vk::resolve_shader_path("esdf/esdf_slice_2d.comp.spv"), 4, 44);
 
   esdf_pool_.init(ctx_, kVoxelsPerBlock * sizeof(EsdfVoxelGpu), capacity_blocks_);
   capacity_blocks_ = esdf_pool_.capacity_blocks();
@@ -157,10 +154,9 @@ void VulkanEsdfIntegrator::sync_capacity(uint32_t required_blocks) {
   buf_active_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
 }
 
-EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(
-    const VulkanTsdfMapper& mapper,
-    const cpu_ref::EsdfIntegratorConfig& config,
-    uint32_t max_propagation_iters) {
+EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(const VulkanTsdfMapper& mapper,
+                                                const cpu_ref::EsdfIntegratorConfig& config,
+                                                uint32_t max_propagation_iters) {
   EsdfStats stats{};
   sync_capacity(mapper.capacity_blocks());
   const auto active_slots = mapper.collect_active_slots();
@@ -169,8 +165,8 @@ EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(
   }
 
   stats.active_blocks = static_cast<uint32_t>(active_slots.size());
-  std::memcpy(
-      buf_active_slots_.mapped, active_slots.data(), active_slots.size() * sizeof(uint32_t));
+  std::memcpy(buf_active_slots_.mapped, active_slots.data(),
+              active_slots.size() * sizeof(uint32_t));
 
   const float voxel_size = mapper.config().voxel_size_m;
   const float max_vox = config.max_esdf_distance_m / voxel_size;
@@ -189,11 +185,8 @@ EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(
   };
 
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
-      pipe_init_,
-      {&buf_active_slots_, &mapper.tsdf_pool_buffer(), &esdf_pool_.chunk_ptrs_buffer()},
-      &init_pc,
-      sizeof(init_pc),
-      stats.active_blocks));
+      pipe_init_, {&buf_active_slots_, &mapper.tsdf_pool_buffer(), &esdf_pool_.chunk_ptrs_buffer()},
+      &init_pc, sizeof(init_pc), stats.active_blocks));
 
   const auto sweep_stats =
       sweep_and_propagate(mapper, stats.active_blocks, max_dist_sq_vox, max_propagation_iters);
@@ -202,11 +195,10 @@ EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(
   return stats;
 }
 
-EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
-    const VulkanTsdfMapper& mapper,
-    uint32_t active_block_count,
-    uint32_t max_dist_sq_vox,
-    uint32_t max_propagation_iters) {
+EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(const VulkanTsdfMapper& mapper,
+                                                    uint32_t active_block_count,
+                                                    uint32_t max_dist_sq_vox,
+                                                    uint32_t max_propagation_iters) {
   EsdfStats stats{};
   stats.active_blocks = active_block_count;
   if (active_block_count == 0u) {
@@ -214,12 +206,9 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
   }
 
   // Initial intra-block 3-axis sweep.
-  stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
-      pipe_sweep_,
-      {&buf_active_slots_, &esdf_pool_.chunk_ptrs_buffer()},
-      &max_dist_sq_vox,
-      sizeof(max_dist_sq_vox),
-      active_block_count));
+  stats.total_gpu_ms += timing_ms(
+      ctx_.dispatch_sync(pipe_sweep_, {&buf_active_slots_, &esdf_pool_.chunk_ptrs_buffer()},
+                         &max_dist_sq_vox, sizeof(max_dist_sq_vox), active_block_count));
 
   // Iterative 6-face neighbor propagation + intra-block sweep until convergence.
   struct PropPush {
@@ -245,12 +234,14 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
         PropPush prop_pc{hash_mask, map_max_blocks, axis, dir, max_dist_sq_vox};
         std::vector<uint8_t> pc_bytes(sizeof(prop_pc));
         std::memcpy(pc_bytes.data(), &prop_pc, sizeof(prop_pc));
-        prop_batch.push_back({
-            &pipe_propagate_,
-            {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
-             &mapper.hash_values_buffer(), &esdf_pool_.chunk_ptrs_buffer(), &buf_changed_flag_},
-            std::move(pc_bytes),
-            active_block_count, 1u, 1u});
+        prop_batch.push_back(
+            {&pipe_propagate_,
+             {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
+              &mapper.hash_values_buffer(), &esdf_pool_.chunk_ptrs_buffer(), &buf_changed_flag_},
+             std::move(pc_bytes),
+             active_block_count,
+             1u,
+             1u});
       }
     }
     stats.total_gpu_ms += timing_ms(ctx_.dispatch_batch_sync(prop_batch));
@@ -260,21 +251,17 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
       break;
     }
 
-    stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
-        pipe_sweep_,
-        {&buf_active_slots_, &esdf_pool_.chunk_ptrs_buffer()},
-        &max_dist_sq_vox,
-        sizeof(max_dist_sq_vox),
-        active_block_count));
+    stats.total_gpu_ms += timing_ms(
+        ctx_.dispatch_sync(pipe_sweep_, {&buf_active_slots_, &esdf_pool_.chunk_ptrs_buffer()},
+                           &max_dist_sq_vox, sizeof(max_dist_sq_vox), active_block_count));
   }
 
   return stats;
 }
 
-EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
-    const VulkanTsdfMapper& mapper,
-    const cpu_ref::EsdfIntegratorConfig& config,
-    float unknown_value) {
+EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(const VulkanTsdfMapper& mapper,
+                                                   const cpu_ref::EsdfIntegratorConfig& config,
+                                                   float unknown_value) {
   sync_capacity(mapper.capacity_blocks());
   EsdfSlice2D slice{};
   slice.voxel_size = mapper.config().voxel_size_m;
@@ -302,10 +289,8 @@ EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
       std::min<uint32_t>(0x00FFFFFEu, static_cast<uint32_t>(std::ceil(max_vox * max_vox)));
 
   // Upstream esdf_integrator_slicing_impl.cuh L65-68: floor(z / voxel_size) inclusive range.
-  const int32_t min_vz =
-      static_cast<int32_t>(std::floor(config.slice_min_z_m / slice.voxel_size));
-  const int32_t max_vz =
-      static_cast<int32_t>(std::floor(config.slice_max_z_m / slice.voxel_size));
+  const auto min_vz = static_cast<int32_t>(std::floor(config.slice_min_z_m / slice.voxel_size));
+  const auto max_vz = static_cast<int32_t>(std::floor(config.slice_max_z_m / slice.voxel_size));
 
   struct SlicePush {
     int32_t min_vx;
@@ -333,25 +318,19 @@ EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
       unknown_value,
   };
 
-  ctx_.dispatch_sync(
-      pipe_slice_2d_,
-      {&mapper.hash_keys_buffer(), &mapper.hash_values_buffer(),
-       &esdf_pool_.chunk_ptrs_buffer(), &buf_slice_2d_},
-      &pc,
-      sizeof(pc),
-      (pc.width + 15u) / 16u,
-      (pc.height + 15u) / 16u,
-      1u);
+  ctx_.dispatch_sync(pipe_slice_2d_,
+                     {&mapper.hash_keys_buffer(), &mapper.hash_values_buffer(),
+                      &esdf_pool_.chunk_ptrs_buffer(), &buf_slice_2d_},
+                     &pc, sizeof(pc), (pc.width + 15u) / 16u, (pc.height + 15u) / 16u, 1u);
 
   slice.distances.resize(total_cells);
   std::memcpy(slice.distances.data(), buf_slice_2d_.mapped, total_cells * sizeof(float));
   return slice;
 }
 
-void VulkanEsdfIntegrator::download_esdf_layer(
-    const VulkanTsdfMapper& mapper,
-    const cpu_ref::EsdfIntegratorConfig& config,
-    EsdfLayer& out_layer) const {
+void VulkanEsdfIntegrator::download_esdf_layer(const VulkanTsdfMapper& mapper,
+                                               const cpu_ref::EsdfIntegratorConfig& config,
+                                               EsdfLayer& out_layer) const {
   out_layer.clear();
   const auto active_slots = mapper.collect_active_slots();
   const auto* metas = static_cast<const BlockMetaGpu*>(mapper.block_meta_buffer().mapped);
@@ -360,7 +339,8 @@ void VulkanEsdfIntegrator::download_esdf_layer(
   const float max_sq_vox = max_vox * max_vox;
 
   for (uint32_t slot : active_slots) {
-    if (slot >= capacity_blocks_) continue;
+    if (slot >= capacity_blocks_)
+      continue;
     const Index3D bidx{metas[slot].bx, metas[slot].by, metas[slot].bz};
     auto* blk = out_layer.allocate_block(bidx);
     const auto* src = esdf_pool_.slot_ptr<const EsdfVoxelGpu>(slot);
@@ -370,7 +350,7 @@ void VulkanEsdfIntegrator::download_esdf_layer(
       dst.observed = ((rw & kFlagObserved) != 0u) ? 1u : 0u;
       dst.is_site = ((rw & kFlagSite) != 0u) ? 1u : 0u;
       dst.is_inside = ((rw & kFlagInside) != 0u) ? 1u : 0u;
-      const float dsq = static_cast<float>(rw & kDistMask);
+      const auto dsq = static_cast<float>(rw & kDistMask);
       if (dst.observed == 0u) {
         dst.squared_distance_vox = max_sq_vox;
         dst.distance_m = kEsdfUnknownDistance;
@@ -384,8 +364,8 @@ void VulkanEsdfIntegrator::download_esdf_layer(
 
 // ---------------- VulkanMeshExtractor ----------------
 
-VulkanMeshExtractor::VulkanMeshExtractor(
-    const vk::VulkanContext& ctx, uint32_t initial_blocks, uint32_t max_triangles)
+VulkanMeshExtractor::VulkanMeshExtractor(const vk::VulkanContext& ctx, uint32_t initial_blocks,
+                                         uint32_t max_triangles)
     : ctx_(ctx),
       capacity_blocks_(initial_blocks == 0u ? vk::kBlocksPerChunk : initial_blocks),
       max_triangles_(max_triangles) {
@@ -424,8 +404,8 @@ void VulkanMeshExtractor::sync_capacity(uint32_t required_blocks) {
   if (required_blocks <= capacity_blocks_) {
     return;
   }
-  const uint32_t new_cap =
-      ((required_blocks + vk::kBlocksPerChunk - 1u) >> vk::kChunkShift) << vk::kChunkShift;
+  const uint32_t new_cap = ((required_blocks + vk::kBlocksPerChunk - 1u) >> vk::kChunkShift)
+                           << vk::kChunkShift;
   ctx_.destroy_buffer(buf_tri_offsets_);
   ctx_.destroy_buffer(buf_tri_counts_);
   ctx_.destroy_buffer(buf_active_slots_);
@@ -449,11 +429,9 @@ void VulkanMeshExtractor::ensure_triangle_capacity(uint32_t required_triangles) 
       static_cast<VkDeviceSize>(max_triangles_) * 3ull * sizeof(MeshVertexGpu), true);
 }
 
-MeshStats VulkanMeshExtractor::extract_mesh(
-    const VulkanTsdfMapper& mapper,
-    io::TriangleMesh& out_mesh,
-    float min_weight,
-    bool weld_vertices) {
+MeshStats VulkanMeshExtractor::extract_mesh(const VulkanTsdfMapper& mapper,
+                                            io::TriangleMesh& out_mesh, float min_weight,
+                                            bool weld_vertices) {
   out_mesh.vertices.clear();
   out_mesh.normals.clear();
   out_mesh.rgba_colors.clear();
@@ -467,8 +445,8 @@ MeshStats VulkanMeshExtractor::extract_mesh(
   sync_capacity(static_cast<uint32_t>(active_slots.size()));
 
   stats.active_blocks = static_cast<uint32_t>(active_slots.size());
-  std::memcpy(
-      buf_active_slots_.mapped, active_slots.data(), active_slots.size() * sizeof(uint32_t));
+  std::memcpy(buf_active_slots_.mapped, active_slots.data(),
+              active_slots.size() * sizeof(uint32_t));
 
   struct CountPush {
     uint32_t hash_mask;
@@ -486,11 +464,8 @@ MeshStats VulkanMeshExtractor::extract_mesh(
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
       pipe_mc_count_,
       {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
-       &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &buf_mc_tables_,
-       &buf_tri_counts_},
-      &count_pc,
-      sizeof(count_pc),
-      stats.active_blocks));
+       &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &buf_mc_tables_, &buf_tri_counts_},
+      &count_pc, sizeof(count_pc), stats.active_blocks));
 
   // Pass 2: GPU Exclusive Prefix-Sum over block triangle counts.
   const uint32_t total_tris =
@@ -509,11 +484,8 @@ MeshStats VulkanMeshExtractor::extract_mesh(
     float voxel_size;
     uint32_t max_triangles;
   } emit_pc{
-      count_pc.hash_mask,
-      count_pc.max_blocks,
-      count_pc.min_weight,
-      count_pc.voxel_size,
-      max_triangles_,
+      count_pc.hash_mask,  count_pc.max_blocks, count_pc.min_weight,
+      count_pc.voxel_size, max_triangles_,
   };
 
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
@@ -521,9 +493,7 @@ MeshStats VulkanMeshExtractor::extract_mesh(
       {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
        &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &mapper.color_pool_buffer(),
        &buf_mc_tables_, &buf_tri_offsets_, &buf_out_vertices_},
-      &emit_pc,
-      sizeof(emit_pc),
-      stats.active_blocks));
+      &emit_pc, sizeof(emit_pc), stats.active_blocks));
 
   const size_t nverts = static_cast<size_t>(stats.total_triangles) * 3u;
   const auto* vgpu = static_cast<const MeshVertexGpu*>(buf_out_vertices_.mapped);
@@ -532,12 +502,10 @@ MeshStats VulkanMeshExtractor::extract_mesh(
   return stats;
 }
 
-MeshStats VulkanMeshExtractor::extract_blocks_incremental(
-    const VulkanTsdfMapper& mapper,
-    const std::vector<uint32_t>& target_slots,
-    std::vector<MeshBlockData>& out_blocks,
-    float min_weight,
-    bool weld_vertices) {
+MeshStats VulkanMeshExtractor::extract_blocks_incremental(const VulkanTsdfMapper& mapper,
+                                                          const std::vector<uint32_t>& target_slots,
+                                                          std::vector<MeshBlockData>& out_blocks,
+                                                          float min_weight, bool weld_vertices) {
   out_blocks.clear();
   MeshStats stats{};
   if (target_slots.empty()) {
@@ -546,8 +514,8 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
   sync_capacity(static_cast<uint32_t>(target_slots.size()));
 
   stats.active_blocks = static_cast<uint32_t>(target_slots.size());
-  std::memcpy(
-      buf_active_slots_.mapped, target_slots.data(), target_slots.size() * sizeof(uint32_t));
+  std::memcpy(buf_active_slots_.mapped, target_slots.data(),
+              target_slots.size() * sizeof(uint32_t));
 
   struct CountPush {
     uint32_t hash_mask;
@@ -564,11 +532,8 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
       pipe_mc_count_,
       {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
-       &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &buf_mc_tables_,
-       &buf_tri_counts_},
-      &count_pc,
-      sizeof(count_pc),
-      stats.active_blocks));
+       &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &buf_mc_tables_, &buf_tri_counts_},
+      &count_pc, sizeof(count_pc), stats.active_blocks));
 
   const uint32_t total_tris =
       mapper.gpu_exclusive_prefix_sum(buf_tri_counts_, buf_tri_offsets_, stats.active_blocks);
@@ -588,11 +553,8 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
       float voxel_size;
       uint32_t max_triangles;
     } emit_pc{
-        count_pc.hash_mask,
-        count_pc.max_blocks,
-        count_pc.min_weight,
-        count_pc.voxel_size,
-        max_triangles_,
+        count_pc.hash_mask,  count_pc.max_blocks, count_pc.min_weight,
+        count_pc.voxel_size, max_triangles_,
     };
 
     stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
@@ -600,9 +562,7 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
         {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
          &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(), &mapper.color_pool_buffer(),
          &buf_mc_tables_, &buf_tri_offsets_, &buf_out_vertices_},
-        &emit_pc,
-        sizeof(emit_pc),
-        stats.active_blocks));
+        &emit_pc, sizeof(emit_pc), stats.active_blocks));
   }
 
   const auto* vgpu = static_cast<const MeshVertexGpu*>(buf_out_vertices_.mapped);
@@ -611,9 +571,8 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
     auto& blk = out_blocks[bi];
     blk.block_index = mapper.block_index_for_slot(target_slots[bi]);
     const uint32_t tri_off = offsets[bi];
-    const uint32_t tri_cnt = (tri_off < max_triangles_)
-                                 ? std::min(counts[bi], max_triangles_ - tri_off)
-                                 : 0u;
+    const uint32_t tri_cnt =
+        (tri_off < max_triangles_) ? std::min(counts[bi], max_triangles_ - tri_off) : 0u;
     if (tri_cnt == 0u) {
       continue;
     }
@@ -627,13 +586,13 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
 
 // ---------------- VulkanImagePreprocessor ----------------
 
-VulkanImagePreprocessor::VulkanImagePreprocessor(
-    const vk::VulkanContext& ctx, uint32_t max_width, uint32_t max_height)
+VulkanImagePreprocessor::VulkanImagePreprocessor(const vk::VulkanContext& ctx, uint32_t max_width,
+                                                 uint32_t max_height)
     : ctx_(ctx), max_pixels_(max_width * max_height) {
   pipe_depth_pre_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("image/depth_preprocess.comp.spv"), 2, 24);
-  pipe_mask_morph_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("image/mask_morph.comp.spv"), 2, 16);
+  pipe_mask_morph_ =
+      ctx_.create_compute_pipeline(vk::resolve_shader_path("image/mask_morph.comp.spv"), 2, 16);
 
   buf_depth_in_ = ctx_.create_storage_buffer(max_pixels_ * sizeof(float), true);
   buf_depth_out_ = ctx_.create_storage_buffer(max_pixels_ * sizeof(float), true);
@@ -652,12 +611,9 @@ VulkanImagePreprocessor::~VulkanImagePreprocessor() {
   ctx_.destroy_compute_pipeline(pipe_depth_pre_);
 }
 
-DepthImage VulkanImagePreprocessor::preprocess_depth(
-    const DepthImage& in_depth,
-    int out_width,
-    int out_height,
-    float min_depth_m,
-    float max_depth_m) {
+DepthImage VulkanImagePreprocessor::preprocess_depth(const DepthImage& in_depth, int out_width,
+                                                     int out_height, float min_depth_m,
+                                                     float max_depth_m) {
   const size_t in_px = static_cast<size_t>(in_depth.width) * static_cast<size_t>(in_depth.height);
   const size_t out_px = static_cast<size_t>(out_width) * static_cast<size_t>(out_height);
   if (in_px > max_pixels_ || out_px > max_pixels_) {
@@ -678,22 +634,15 @@ DepthImage VulkanImagePreprocessor::preprocess_depth(
       max_depth_m,
   };
 
-  ctx_.dispatch_sync(
-      pipe_depth_pre_,
-      {&buf_depth_in_, &buf_depth_out_},
-      &pc,
-      sizeof(pc),
-      (pc.out_w + 15u) / 16u,
-      (pc.out_h + 15u) / 16u,
-      1u);
+  ctx_.dispatch_sync(pipe_depth_pre_, {&buf_depth_in_, &buf_depth_out_}, &pc, sizeof(pc),
+                     (pc.out_w + 15u) / 16u, (pc.out_h + 15u) / 16u, 1u);
 
   DepthImage out(out_width, out_height, 0.0f);
   std::memcpy(out.data.data(), buf_depth_out_.mapped, out_px * sizeof(float));
   return out;
 }
 
-MaskImage VulkanImagePreprocessor::morph_mask(
-    const MaskImage& in_mask, int radius, bool dilate) {
+MaskImage VulkanImagePreprocessor::morph_mask(const MaskImage& in_mask, int radius, bool dilate) {
   const size_t px = static_cast<size_t>(in_mask.width) * static_cast<size_t>(in_mask.height);
   if (px > max_pixels_) {
     throw std::runtime_error("Mask dimensions exceed VulkanImagePreprocessor capacity.");
@@ -714,12 +663,8 @@ MaskImage VulkanImagePreprocessor::morph_mask(
       dilate ? 0u : 1u,
   };
 
-  ctx_.dispatch_sync(
-      pipe_mask_morph_,
-      {&buf_mask_in_, &buf_mask_out_},
-      &pc,
-      sizeof(pc),
-      (static_cast<uint32_t>(words) + 255u) / 256u);
+  ctx_.dispatch_sync(pipe_mask_morph_, {&buf_mask_in_, &buf_mask_out_}, &pc, sizeof(pc),
+                     (static_cast<uint32_t>(words) + 255u) / 256u);
 
   MaskImage out(in_mask.width, in_mask.height, 0u);
   std::memcpy(out.data.data(), buf_mask_out_.mapped, px);

@@ -31,9 +31,8 @@ void expect_true(bool cond, const std::string& msg) {
 
 void expect_near(float a, float b, float tol, const std::string& msg) {
   if (std::abs(a - b) > tol) {
-    throw std::runtime_error(
-        "TEST FAILED: " + msg + " (actual=" + std::to_string(a) +
-        ", expected=" + std::to_string(b) + ")");
+    throw std::runtime_error("TEST FAILED: " + msg + " (actual=" + std::to_string(a) +
+                             ", expected=" + std::to_string(b) + ")");
   }
 }
 
@@ -48,8 +47,8 @@ void expect_throws(Fn&& fn, const std::string& msg) {
   expect_true(threw, msg);
 }
 
-void write_test_depth_png_16bit(
-    const std::filesystem::path& path, int w, int h, uint16_t fill_val) {
+void write_test_depth_png_16bit(const std::filesystem::path& path, int w, int h,
+                                uint16_t fill_val) {
   FILE* fp = std::fopen(path.c_str(), "wb");
   expect_true(fp != nullptr, "open test depth png for write");
   png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -68,8 +67,8 @@ void write_test_depth_png_16bit(
   std::fclose(fp);
 }
 
-void write_test_rgb_png_8bit(
-    const std::filesystem::path& path, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
+void write_test_rgb_png_8bit(const std::filesystem::path& path, int w, int h, uint8_t r, uint8_t g,
+                             uint8_t b) {
   FILE* fp = std::fopen(path.c_str(), "wb");
   expect_true(fp != nullptr, "open test rgb png for write");
   png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
@@ -97,39 +96,39 @@ void test_all_weighting_functions() {
   constexpr float kTrunc = 0.2f;
 
   // 1. kConstantWeight
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kConstantWeight, 2.0f, 1.5f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kConstantWeight, 2.0f,
+                                                  1.5f, kTrunc),
               1.0f, 1e-6f, "kConstantWeight == 1.0");
 
   // 2. kConstantDropoffWeight (in front, behind within band, behind beyond band, tiny trunc)
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kConstantDropoffWeight, 2.0f, 1.8f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kConstantDropoffWeight,
+                                                  2.0f, 1.8f, kTrunc),
               1.0f, 1e-6f, "Dropoff in front == 1.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kConstantDropoffWeight, 2.0f, 2.1f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kConstantDropoffWeight,
+                                                  2.0f, 2.1f, kTrunc),
               0.5f, 1e-5f, "Dropoff half behind == 0.5");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kConstantDropoffWeight, 2.0f, 2.25f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kConstantDropoffWeight,
+                                                  2.0f, 2.25f, kTrunc),
               0.0f, 1e-6f, "Dropoff beyond trunc == 0.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kConstantDropoffWeight, 2.0f, 2.0f, qublox::kWeightEpsilon),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kConstantDropoffWeight,
+                                                  2.0f, 2.0f, qublox::kWeightEpsilon),
               0.0f, 1e-6f, "Dropoff trunc == kWeightEpsilon == 0.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kConstantDropoffWeight, 2.0f, 2.0f, 0.005f),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kConstantDropoffWeight,
+                                                  2.0f, 2.0f, 0.005f),
               0.0f, 1e-6f, "Dropoff tiny trunc == 0.0");
 
   // 3. kInverseSquareWeight (near cam, exact epsilon, normal, at/beyond trunc behind)
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kInverseSquareWeight, 2.0f, qublox::kWeightEpsilon, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kInverseSquareWeight, 2.0f,
+                                                  qublox::kWeightEpsilon, kTrunc),
               1.0f, 1e-6f, "InvSq at kWeightEpsilon == 1.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kInverseSquareWeight, 2.0f, 0.005f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kInverseSquareWeight, 2.0f,
+                                                  0.005f, kTrunc),
               1.0f, 1e-6f, "InvSq near cam == 1.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kInverseSquareWeight, 2.0f, 2.0f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kInverseSquareWeight, 2.0f,
+                                                  2.0f, kTrunc),
               0.25f, 1e-6f, "InvSq at 2m == 0.25");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kInverseSquareWeight, 2.0f, 2.25f, 0.25f),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kInverseSquareWeight, 2.0f,
+                                                  2.25f, 0.25f),
               0.0f, 1e-6f, "InvSq at exact binary trunc behind == 0.0");
 
   // 4. kInverseSquareDropoffWeight
@@ -149,14 +148,14 @@ void test_all_weighting_functions() {
               0.1f / (1.5f * 1.5f), 1e-5f, "TsdfPenalty outside band == 0.1 * inv_sq");
 
   // 6. kLinearWithMax (<= 1.0 vs > 1.0)
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kLinearWithMax, 2.0f, 0.8f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kLinearWithMax, 2.0f, 0.8f,
+                                                  kTrunc),
               1.0f, 1e-6f, "LinearWithMax <= 1m == 1.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kLinearWithMax, 2.0f, 1.0f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kLinearWithMax, 2.0f, 1.0f,
+                                                  kTrunc),
               1.0f, 1e-6f, "LinearWithMax == 1m == 1.0");
-  expect_near(qublox::evaluate_weighting_function(
-                  WeightingFunctionType::kLinearWithMax, 2.0f, 4.0f, kTrunc),
+  expect_near(qublox::evaluate_weighting_function(WeightingFunctionType::kLinearWithMax, 2.0f, 4.0f,
+                                                  kTrunc),
               0.25f, 1e-6f, "LinearWithMax at 4m == 0.25");
 
   std::cout << "[PASS] test_all_weighting_functions\n";
@@ -217,11 +216,13 @@ void test_geometry_camera_lidar_invariants() {
   expect_true(!lidar.project({1.0f, 0.0f, -5.0f}, uv, range), "Lidar rejects < -half_vfov");
   // Exact elevation boundaries (+/- half_vfov)
   const float half_vfov = 0.5f * lidar.vertical_fov_rad;
-  expect_true(lidar.project({5.0f * std::cos(half_vfov), 0.0f, 5.0f * std::sin(half_vfov)}, uv, range),
-              "Lidar accepts exact +half_vfov");
+  expect_true(
+      lidar.project({5.0f * std::cos(half_vfov), 0.0f, 5.0f * std::sin(half_vfov)}, uv, range),
+      "Lidar accepts exact +half_vfov");
   expect_near(uv.y, 0.0f, 1e-3f, "Lidar +half_vfov maps to v == 0");
-  expect_true(lidar.project({5.0f * std::cos(half_vfov), 0.0f, -5.0f * std::sin(half_vfov)}, uv, range),
-              "Lidar accepts exact -half_vfov");
+  expect_true(
+      lidar.project({5.0f * std::cos(half_vfov), 0.0f, -5.0f * std::sin(half_vfov)}, uv, range),
+      "Lidar accepts exact -half_vfov");
   expect_near(uv.y, static_cast<float>(lidar.num_elevation_divisions), 1e-3f,
               "Lidar -half_vfov maps to v == num_elevation_divisions");
   // Positive & negative azimuth + non-zero elevation
@@ -249,7 +250,8 @@ void test_tum_loader_and_error_paths() {
 
   // Depth value 10000 / 5000.0 = 2.0m
   write_test_depth_png_16bit(tmp / "depth/1000.000.png", 16, 12, 10000u);
-  write_test_depth_png_16bit(tmp / "depth/1005.000.png", 16, 12, 15000u);  // No matching pose (>0.02s)
+  write_test_depth_png_16bit(tmp / "depth/1005.000.png", 16, 12,
+                             15000u);  // No matching pose (>0.02s)
   write_test_rgb_png_8bit(tmp / "rgb/1000.005.png", 16, 12, 12, 34, 56);
 
   {
@@ -303,8 +305,8 @@ void test_ply_writer_exact_output() {
       {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
   };
   mesh.rgba_colors = {
-      qublox::pack_rgba8(10, 20, 30, 255), qublox::pack_rgba8(40, 50, 60, 255),
-      qublox::pack_rgba8(70, 80, 90, 255), qublox::pack_rgba8(100, 110, 120, 255),
+      qublox::pack_rgba8(10, 20, 30, 255),    qublox::pack_rgba8(40, 50, 60, 255),
+      qublox::pack_rgba8(70, 80, 90, 255),    qublox::pack_rgba8(100, 110, 120, 255),
       qublox::pack_rgba8(130, 140, 150, 255), qublox::pack_rgba8(160, 170, 180, 255),
   };
 
@@ -314,7 +316,8 @@ void test_ply_writer_exact_output() {
   std::ifstream in(mesh_path);
   expect_true(static_cast<bool>(in), "open mesh.ply for read");
   std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  expect_true(content.find("element vertex 6\n") != std::string::npos, "mesh.ply vertex count == 6");
+  expect_true(content.find("element vertex 6\n") != std::string::npos,
+              "mesh.ply vertex count == 6");
   expect_true(content.find("element face 2\n") != std::string::npos, "mesh.ply face count == 2");
   expect_true(content.find("10 20 30\n") != std::string::npos, "mesh.ply vertex 0 color");
   expect_true(content.find("160 170 180\n") != std::string::npos, "mesh.ply vertex 5 color");
@@ -332,7 +335,8 @@ void test_ply_writer_exact_output() {
   std::string bare_content((std::istreambuf_iterator<char>(in_bare)),
                            std::istreambuf_iterator<char>());
   expect_true(bare_content.find("element vertex 3\n") != std::string::npos, "bare.ply vertex == 3");
-  expect_true(bare_content.find("180 180 180\n") != std::string::npos, "bare.ply default gray color");
+  expect_true(bare_content.find("180 180 180\n") != std::string::npos,
+              "bare.ply default gray color");
   expect_true(bare_content.find("3 0 1 2\n") != std::string::npos, "bare.ply face 0");
 
   // 3. write_tsdf_surface_ply with color layer & exact filtering boundaries
@@ -343,7 +347,8 @@ void test_ply_writer_exact_output() {
   // Voxel (1,2,3): weight == 1.0 >= 0.5, |dist| == 0.05 <= 0.1*0.75 (0.075) -> INCLUDED with color
   tb->at(1, 2, 3) = {0.05f, 1.0f};
   cb->at(1, 2, 3) = {qublox::pack_rgba8(11, 22, 33, 255), 1.0f};
-  // Voxel (2,2,3): weight == 0.5 (exact min_weight), |dist| == 0.075 (exact dist_thresh) -> INCLUDED without color weight
+  // Voxel (2,2,3): weight == 0.5 (exact min_weight), |dist| == 0.075 (exact dist_thresh) ->
+  // INCLUDED without color weight
   tb->at(2, 2, 3) = {0.075f, 0.5f};
   cb->at(2, 2, 3) = {qublox::pack_rgba8(99, 99, 99, 255), 0.0f};
   // Voxel (3,2,3): weight < min_weight -> EXCLUDED
@@ -359,7 +364,8 @@ void test_ply_writer_exact_output() {
                            std::istreambuf_iterator<char>());
   expect_true(surf_content.find("element vertex 2\n") != std::string::npos, "surf.ply vertex == 2");
   expect_true(surf_content.find("11 22 33\n") != std::string::npos, "surf.ply colored voxel");
-  expect_true(surf_content.find("180 180 180\n") != std::string::npos, "surf.ply zero-weight color fallback");
+  expect_true(surf_content.find("180 180 180\n") != std::string::npos,
+              "surf.ply zero-weight color fallback");
 
   const auto surf_nocol_path = tmp / "surf_nocol.ply";
   expect_true(qublox::io::write_tsdf_surface_ply(tsdf, nullptr, surf_nocol_path, 0.5f, 0.75f) == 2u,

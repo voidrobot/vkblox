@@ -74,11 +74,8 @@ void edt_1d(const float* f, int n, float* d_out, std::vector<int>& v, std::vecto
 }
 
 // 3D Amanatides-Woo DDA ray traversal over block grid coordinates (unit = block_size_m).
-void raycast_blocks_dda(
-    const Vec3f& origin_m,
-    const Vec3f& end_m,
-    float block_size_m,
-    std::unordered_set<Index3D, Index3DHash>& touched) {
+void raycast_blocks_dda(const Vec3f& origin_m, const Vec3f& end_m, float block_size_m,
+                        std::unordered_set<Index3D, Index3DHash>& touched) {
   const float inv_bs = 1.0f / block_size_m;
   const Vec3f p0 = origin_m * inv_bs;
   const Vec3f p1 = end_m * inv_bs;
@@ -100,15 +97,21 @@ void raycast_blocks_dda(
   }
 
   const Vec3f dir = p1 - p0;
-  const int32_t step_x = (dir.x > 0.0f) ? 1 : ((dir.x < 0.0f) ? -1 : 0);
-  const int32_t step_y = (dir.y > 0.0f) ? 1 : ((dir.y < 0.0f) ? -1 : 0);
-  const int32_t step_z = (dir.z > 0.0f) ? 1 : ((dir.z < 0.0f) ? -1 : 0);
+  auto sign_step = [](float v) -> int32_t {
+    if (v > 0.0f) {
+      return 1;
+    }
+    return (v < 0.0f) ? -1 : 0;
+  };
+  const int32_t step_x = sign_step(dir.x);
+  const int32_t step_y = sign_step(dir.y);
+  const int32_t step_z = sign_step(dir.z);
 
   auto init_t_max = [](float start, float d, int32_t cell, int32_t step) -> float {
     if (step == 0 || std::abs(d) < 1e-12f) {
       return std::numeric_limits<float>::infinity();
     }
-    const float next_boundary = static_cast<float>(cell + (step > 0 ? 1 : 0));
+    const auto next_boundary = static_cast<float>(cell + (step > 0 ? 1 : 0));
     return (next_boundary - start) / d;
   };
   auto init_t_delta = [](float d, int32_t step) -> float {
@@ -126,28 +129,31 @@ void raycast_blocks_dda(
   const float t_delta_y = init_t_delta(dir.y, step_y);
   const float t_delta_z = init_t_delta(dir.z, step_z);
 
-  const int max_steps = std::abs(target.x - curr.x) +
-                        std::abs(target.y - curr.y) +
-                        std::abs(target.z - curr.z) + 2;
+  const int max_steps =
+      std::abs(target.x - curr.x) + std::abs(target.y - curr.y) + std::abs(target.z - curr.z) + 2;
 
   for (int i = 0; i < max_steps; ++i) {
     if (t_max_x < t_max_y) {
       if (t_max_x < t_max_z) {
-        if (t_max_x > 1.0f) break;
+        if (t_max_x > 1.0f)
+          break;
         curr.x += step_x;
         t_max_x += t_delta_x;
       } else {
-        if (t_max_z > 1.0f) break;
+        if (t_max_z > 1.0f)
+          break;
         curr.z += step_z;
         t_max_z += t_delta_z;
       }
     } else {
       if (t_max_y < t_max_z) {
-        if (t_max_y > 1.0f) break;
+        if (t_max_y > 1.0f)
+          break;
         curr.y += step_y;
         t_max_y += t_delta_y;
       } else {
-        if (t_max_z > 1.0f) break;
+        if (t_max_z > 1.0f)
+          break;
         curr.z += step_z;
         t_max_z += t_delta_z;
       }
@@ -161,12 +167,10 @@ void raycast_blocks_dda(
 
 }  // namespace
 
-std::vector<Index3D> allocate_blocks_in_view_raycast(
-    const DepthImage& depth,
-    const Camera& camera,
-    const Transform& T_L_C,
-    const TsdfIntegratorConfig& config,
-    TsdfLayer& tsdf_layer) {
+std::vector<Index3D> allocate_blocks_in_view_raycast(const DepthImage& depth, const Camera& camera,
+                                                     const Transform& T_L_C,
+                                                     const TsdfIntegratorConfig& config,
+                                                     TsdfLayer& tsdf_layer) {
   const float voxel_size = tsdf_layer.voxel_size();
   const float block_size = tsdf_layer.block_size();
   const float trunc_dist = config.truncation_distance_vox * voxel_size;
@@ -185,8 +189,8 @@ std::vector<Index3D> allocate_blocks_in_view_raycast(
         d = config.max_integration_distance_m;
       }
       const float ray_end_depth = d + trunc_dist;
-      const Vec3f p_end_C =
-          camera.unproject(static_cast<float>(u) + 0.5f, static_cast<float>(v) + 0.5f, ray_end_depth);
+      const Vec3f p_end_C = camera.unproject(static_cast<float>(u) + 0.5f,
+                                             static_cast<float>(v) + 0.5f, ray_end_depth);
       const Vec3f p_end_L = T_L_C.transform_point(p_end_C);
       raycast_blocks_dda(origin_L, p_end_L, block_size, touched);
     }
@@ -201,13 +205,9 @@ std::vector<Index3D> allocate_blocks_in_view_raycast(
   return visible_blocks;
 }
 
-size_t integrate_depth_tsdf(
-    const DepthImage& depth,
-    const Camera& camera,
-    const Transform& T_L_C,
-    const TsdfIntegratorConfig& config,
-    TsdfLayer& tsdf_layer,
-    const MaskImage* dynamic_mask) {
+size_t integrate_depth_tsdf(const DepthImage& depth, const Camera& camera, const Transform& T_L_C,
+                            const TsdfIntegratorConfig& config, TsdfLayer& tsdf_layer,
+                            const MaskImage* dynamic_mask) {
   const float voxel_size = tsdf_layer.voxel_size();
   const float trunc_dist = config.truncation_distance_vox * voxel_size;
   const Transform T_C_L = T_L_C.inverse();
@@ -268,8 +268,8 @@ size_t integrate_depth_tsdf(
           }
 
           // 2. Weighting function
-          const float measurement_weight = evaluate_weighting_function(
-              config.weighting_type, d_meas, p_C.z, trunc_dist);
+          const float measurement_weight =
+              evaluate_weighting_function(config.weighting_type, d_meas, p_C.z, trunc_dist);
           if (measurement_weight <= 0.0f) {
             continue;
           }
@@ -295,15 +295,10 @@ size_t integrate_depth_tsdf(
   return updated_voxels;
 }
 
-size_t integrate_color(
-    const ColorImage& color,
-    const DepthImage& depth,
-    const Camera& camera,
-    const Transform& T_L_C,
-    const TsdfIntegratorConfig& config,
-    const TsdfLayer& tsdf_layer,
-    ColorLayer& color_layer,
-    const MaskImage* dynamic_mask) {
+size_t integrate_color(const ColorImage& color, const DepthImage& depth, const Camera& camera,
+                       const Transform& T_L_C, const TsdfIntegratorConfig& config,
+                       const TsdfLayer& tsdf_layer, ColorLayer& color_layer,
+                       const MaskImage* dynamic_mask) {
   const float voxel_size = tsdf_layer.voxel_size();
   const float trunc_dist = config.truncation_distance_vox * voxel_size;
   const Transform T_C_L = T_L_C.inverse();
@@ -370,8 +365,8 @@ size_t integrate_color(
                   (1.0f - alpha) * static_cast<float>(old_c) + alpha * static_cast<float>(new_c);
               return static_cast<uint8_t>(std::clamp(std::lround(v_f), 0l, 255l));
             };
-            cv.rgba_packed = pack_rgba8(
-                blend(r_old, r_new), blend(g_old, g_new), blend(b_old, b_new), 255u);
+            cv.rgba_packed =
+                pack_rgba8(blend(r_old, r_new), blend(g_old, g_new), blend(b_old, b_new), 255u);
           }
           cv.weight = std::min(cv.weight + alpha, config.max_weight);
           ++updated;
@@ -383,10 +378,8 @@ size_t integrate_color(
   return updated;
 }
 
-void compute_esdf_3d(
-    const TsdfLayer& tsdf_layer,
-    const EsdfIntegratorConfig& config,
-    EsdfLayer& esdf_layer) {
+void compute_esdf_3d(const TsdfLayer& tsdf_layer, const EsdfIntegratorConfig& config,
+                     EsdfLayer& esdf_layer) {
   esdf_layer.clear();
   const auto block_indices = tsdf_layer.get_all_block_indices();
   if (block_indices.empty()) {
@@ -427,7 +420,8 @@ void compute_esdf_3d(
 
   for (const auto& bidx : block_indices) {
     const auto* tb = tsdf_layer.get_block(bidx);
-    if (tb == nullptr) continue;
+    if (tb == nullptr)
+      continue;
     const int base_x = (bidx.x - min_b.x) * kVoxelsPerSide;
     const int base_y = (bidx.y - min_b.y) * kVoxelsPerSide;
     const int base_z = (bidx.z - min_b.z) * kVoxelsPerSide;
@@ -442,7 +436,8 @@ void compute_esdf_3d(
           const size_t gi = grid_idx(base_x + vx, base_y + vy, base_z + vz);
           observed[gi] = 1u;
           // Upstream TsdfSiteFunctor (esdf_integrator.cu L124-130):
-          // is_inside = (distance <= 0.0f), is_site = is_inside && |distance| <= max_site_distance_m
+          // is_inside = (distance <= 0.0f), is_site = is_inside && |distance| <=
+          // max_site_distance_m
           const bool inside = (tv.distance <= 0.0f);
           is_inside[gi] = inside ? 1u : 0u;
           if (inside && std::abs(tv.distance) <= site_thresh) {
@@ -522,9 +517,7 @@ void compute_esdf_3d(
   }
 }
 
-EsdfSlice2D extract_esdf_slice_2d(
-    const EsdfLayer& esdf_layer,
-    const EsdfIntegratorConfig& config) {
+EsdfSlice2D extract_esdf_slice_2d(const EsdfLayer& esdf_layer, const EsdfIntegratorConfig& config) {
   EsdfSlice2D slice{};
   slice.voxel_size = esdf_layer.voxel_size();
   const auto block_indices = esdf_layer.get_all_block_indices();
@@ -547,16 +540,17 @@ EsdfSlice2D extract_esdf_slice_2d(
   slice.height = (max_by - min_by + 1) * kVoxelsPerSide;
   slice.min_x = static_cast<float>(min_bx * kVoxelsPerSide) * slice.voxel_size;
   slice.min_y = static_cast<float>(min_by * kVoxelsPerSide) * slice.voxel_size;
-  slice.distances.assign(
-      static_cast<size_t>(slice.width) * static_cast<size_t>(slice.height),
-      kEsdfUnknownDistance);
+  slice.distances.assign(static_cast<size_t>(slice.width) * static_cast<size_t>(slice.height),
+                         kEsdfUnknownDistance);
 
   for (const auto& bidx : block_indices) {
     const auto* eb = esdf_layer.get_block(bidx);
-    if (eb == nullptr) continue;
+    if (eb == nullptr)
+      continue;
 
     for (int vz = 0; vz < kVoxelsPerSide; ++vz) {
-      const float z_m = (static_cast<float>(bidx.z * kVoxelsPerSide + vz) + 0.5f) * slice.voxel_size;
+      const float z_m =
+          (static_cast<float>(bidx.z * kVoxelsPerSide + vz) + 0.5f) * slice.voxel_size;
       if (z_m < config.slice_min_z_m || z_m > config.slice_max_z_m) {
         continue;
       }
@@ -570,7 +564,8 @@ EsdfSlice2D extract_esdf_slice_2d(
           const int gx = (bidx.x - min_bx) * kVoxelsPerSide + vx;
           float& cell = slice.distances[static_cast<size_t>(gy) * static_cast<size_t>(slice.width) +
                                         static_cast<size_t>(gx)];
-          // Signed distance (negative inside obstacles, 0.0 on sites, positive in freespace) matching upstream esdf_slicer.cu L64-67.
+          // Signed distance (negative inside obstacles, 0.0 on sites, positive in freespace)
+          // matching upstream esdf_slicer.cu L64-67.
           const float signed_d = (ev.is_inside != 0u) ? -ev.distance_m : ev.distance_m;
           if (cell <= kEsdfUnknownDistance * 0.5f) {
             cell = signed_d;

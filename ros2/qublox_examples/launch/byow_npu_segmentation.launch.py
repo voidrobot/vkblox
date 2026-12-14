@@ -8,7 +8,7 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    """Launch qublox_node in dynamic BYOW mode subscribing to an external Hexagon NPU 2D mask topic."""
+    """Launch qublox_node in dynamic BYOW mode with an external Hexagon NPU 2D mask topic."""
     depth_topic = LaunchConfiguration("depth_topic")
     camera_info_topic = LaunchConfiguration("camera_info_topic")
     color_topic = LaunchConfiguration("color_topic")

@@ -32,7 +32,7 @@ class QubloxVoxelBlockLayerDisplay
  private Q_SLOTS:
   void updateCeilingOptions();
 
- private:
+ private:  // NOLINT(readability-redundant-access-specifiers) - ends Qt Q_SLOTS section
   void rebuild_cloud();
 
   rviz_common::properties::BoolProperty* cut_ceiling_property_ = nullptr;

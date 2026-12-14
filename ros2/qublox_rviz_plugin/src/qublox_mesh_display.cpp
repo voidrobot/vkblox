@@ -16,12 +16,12 @@ namespace qublox::rviz {
 QubloxMeshDisplay::QubloxMeshDisplay() {
   cut_ceiling_property_ = new rviz_common::properties::BoolProperty(
       "Cut Ceiling", true,
-      "Hide mesh blocks above Ceiling Height so indoor scenes remain visible from above.",
-      this, SLOT(updateCeilingOptions()));
+      "Hide mesh blocks above Ceiling Height so indoor scenes remain visible from above.", this,
+      SLOT(updateCeilingOptions()));
   ceiling_height_property_ = new rviz_common::properties::FloatProperty(
       "Ceiling Height", 2.5f,
-      "Maximum Z height (m) of rendered blocks when Cut Ceiling is enabled.",
-      this, SLOT(updateCeilingOptions()));
+      "Maximum Z height (m) of rendered blocks when Cut Ceiling is enabled.", this,
+      SLOT(updateCeilingOptions()));
 }
 
 QubloxMeshDisplay::~QubloxMeshDisplay() {
@@ -63,14 +63,16 @@ void QubloxMeshDisplay::updateCeilingOptions() {
   const bool cut_ceiling = cut_ceiling_property_ ? cut_ceiling_property_->getBool() : true;
   const float ceiling_z = ceiling_height_property_ ? ceiling_height_property_->getFloat() : 2.5f;
   for (auto& kv : block_objects_) {
-    if (kv.second == nullptr) continue;
-    const bool visible = !cut_ceiling || (static_cast<float>(kv.first.z) * block_size_m_ <= ceiling_z);
+    if (kv.second == nullptr)
+      continue;
+    const bool visible =
+        !cut_ceiling || (static_cast<float>(kv.first.z) * block_size_m_ <= ceiling_z);
     kv.second->setVisible(visible);
   }
 }
 
-void QubloxMeshDisplay::rebuild_block_object(
-    const BlockKey& key, const qublox_msgs::msg::MeshBlock& block) {
+void QubloxMeshDisplay::rebuild_block_object(const BlockKey& key,
+                                             const qublox_msgs::msg::MeshBlock& block) {
   ensure_material();
   const size_t nverts = block.vertices.size();
   const bool has_colors = (block.colors.size() == nverts);
@@ -118,8 +120,8 @@ void QubloxMeshDisplay::rebuild_block_object(
 void QubloxMeshDisplay::processMessage(qublox_msgs::msg::Mesh::ConstSharedPtr msg) {
   Ogre::Vector3 position;
   Ogre::Quaternion orientation;
-  if (!context_->getFrameManager()->getTransform(
-          msg->header.frame_id, msg->header.stamp, position, orientation)) {
+  if (!context_->getFrameManager()->getTransform(msg->header.frame_id, msg->header.stamp, position,
+                                                 orientation)) {
     return;
   }
 

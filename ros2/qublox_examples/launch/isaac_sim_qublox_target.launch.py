@@ -29,12 +29,16 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "mapping_type",
             default_value="dynamic",
-            description="static_tsdf or dynamic (enables person mask exclusion and dynamic occupancy).",
+            description=(
+                "static_tsdf or dynamic (enables person mask exclusion and dynamic occupancy)."
+            ),
         ),
         DeclareLaunchArgument(
             "max_blocks",
             default_value="0",
-            description="Maximum GPU voxel block pool capacity (0 = unlimited dynamic BDA chunked pool).",
+            description=(
+                "Maximum GPU voxel block pool capacity (0 = unlimited dynamic BDA chunked pool)."
+            ),
         ),
         DeclareLaunchArgument(
             "decay_radius_m",

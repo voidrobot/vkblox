@@ -71,7 +71,8 @@ void test_gpu_vs_cpu_esdf_plane(const qublox::vk::VulkanContext& ctx) {
     for (int i = 0; i < qublox::kVoxelsPerBlock; ++i) {
       const auto& cv = cb->voxels[static_cast<size_t>(i)];
       const auto& gv = gb->voxels[static_cast<size_t>(i)];
-      if (cv.observed == 0u) continue;
+      if (cv.observed == 0u)
+        continue;
       expect_true(gv.observed == 1u, "GPU ESDF voxel observed matches CPU");
       const float err = std::abs(cv.distance_m - gv.distance_m);
       max_err_3d = std::max(max_err_3d, err);
@@ -98,11 +99,10 @@ void test_gpu_vs_cpu_esdf_plane(const qublox::vk::VulkanContext& ctx) {
 
   std::cout << std::fixed << std::setprecision(5);
   std::cout << "[PASS] test_gpu_vs_cpu_esdf_plane (blocks=" << estats.active_blocks
-            << ", iters=" << estats.propagation_iters
-            << ", gpu_ms=" << estats.total_gpu_ms
+            << ", iters=" << estats.propagation_iters << ", gpu_ms=" << estats.total_gpu_ms
             << ", 3d_vox=" << compared_3d << ", mean_3d=" << mean_err_3d
-            << ", max_3d=" << max_err_3d
-            << ", 2d_cells=" << compared_2d << ", max_2d=" << max_err_2d << ")\n";
+            << ", max_3d=" << max_err_3d << ", 2d_cells=" << compared_2d
+            << ", max_2d=" << max_err_2d << ")\n";
 
   expect_true(compared_3d > 10000, "Compared >10000 3D ESDF voxels");
   expect_true(mean_err_3d < 0.002, "3D ESDF mean error < 2mm");
@@ -140,8 +140,7 @@ void test_gpu_vs_cpu_esdf_plane(const qublox::vk::VulkanContext& ctx) {
   std::filesystem::remove(ply_path);
 
   std::cout << "[PASS] test_gpu_marching_cubes_plane (tris=" << mstats.total_triangles
-            << ", gpu_ms=" << mstats.total_gpu_ms
-            << ", max_z_dev=" << max_z_dev << "m)\n";
+            << ", gpu_ms=" << mstats.total_gpu_ms << ", max_z_dev=" << max_z_dev << "m)\n";
   expect_true(max_z_dev < 0.005f, "Plane surface vertices within 5mm of z=2.0m");
 
   // Verify incremental dirty-block mesh extraction matches full extraction triangle count exactly!
@@ -207,9 +206,11 @@ void test_gpu_esdf_and_mesh_3dmatch(const qublox::vk::VulkanContext& ctx) {
   for (const auto& bidx : cpu_esdf.get_all_block_indices()) {
     const auto* cb = cpu_esdf.get_block(bidx);
     const auto* gb = gpu_esdf.get_block(bidx);
-    if (gb == nullptr) continue;
+    if (gb == nullptr)
+      continue;
     for (int i = 0; i < qublox::kVoxelsPerBlock; ++i) {
-      if (cb->voxels[static_cast<size_t>(i)].observed == 0u) continue;
+      if (cb->voxels[static_cast<size_t>(i)].observed == 0u)
+        continue;
       sum_err += std::abs(cb->voxels[static_cast<size_t>(i)].distance_m -
                           gb->voxels[static_cast<size_t>(i)].distance_m);
       ++compared;
@@ -228,10 +229,9 @@ void test_gpu_esdf_and_mesh_3dmatch(const qublox::vk::VulkanContext& ctx) {
 
   std::cout << std::fixed << std::setprecision(4);
   std::cout << "[PASS] test_gpu_esdf_and_mesh_3dmatch (esdf_ms=" << estats.total_gpu_ms
-            << ", esdf_iters=" << estats.propagation_iters
-            << ", esdf_mean_err=" << mean_err << "m"
-            << ", mesh_tris=" << mstats.total_triangles
-            << ", mesh_ms=" << mstats.total_gpu_ms << ")\n";
+            << ", esdf_iters=" << estats.propagation_iters << ", esdf_mean_err=" << mean_err << "m"
+            << ", mesh_tris=" << mstats.total_triangles << ", mesh_ms=" << mstats.total_gpu_ms
+            << ")\n";
   expect_true(mean_err < 0.02, "3DMatch 3D ESDF mean error < 2cm");
 }
 
@@ -259,12 +259,14 @@ void test_gpu_image_preprocessor(const qublox::vk::VulkanContext& ctx) {
 
   const auto dilated = pre.morph_mask(in_m, 2, true);
   int dilated_count = 0;
-  for (uint8_t v : dilated.data) dilated_count += (v != 0u ? 1 : 0);
+  for (uint8_t v : dilated.data)
+    dilated_count += (v != 0u ? 1 : 0);
   expect_true(dilated_count == 25, "Single pixel dilated by radius=2 produces 5x5=25 pixels");
 
   const auto eroded = pre.morph_mask(dilated, 1, false);
   int eroded_count = 0;
-  for (uint8_t v : eroded.data) eroded_count += (v != 0u ? 1 : 0);
+  for (uint8_t v : eroded.data)
+    eroded_count += (v != 0u ? 1 : 0);
   expect_true(eroded_count == 9, "5x5 mask eroded by radius=1 produces 3x3=9 pixels");
 
   std::cout << "[PASS] test_gpu_image_preprocessor (depth_downsample + mask_dilate/erode)\n";
@@ -278,8 +280,8 @@ int main() {
     opts.enable_validation = true;
     qublox::vk::VulkanContext ctx(opts);
 
-    std::cout << "[test_vk_esdf_mesh] Active device: " << ctx.device_info().device_name
-              << " (" << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
+    std::cout << "[test_vk_esdf_mesh] Active device: " << ctx.device_info().device_name << " ("
+              << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
               << ", validation=" << (ctx.validation_enabled() ? "ON" : "OFF") << "\n";
 
     test_gpu_vs_cpu_esdf_plane(ctx);

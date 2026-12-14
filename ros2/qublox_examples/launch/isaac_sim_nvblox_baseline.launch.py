@@ -22,7 +22,6 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter, SetParametersFromFile
-
 from nvblox_ros_python_utils.nvblox_constants import NVBLOX_CONTAINER_NAME
 from nvblox_ros_python_utils.nvblox_launch_utils import NvbloxCamera, NvbloxMode
 
@@ -81,7 +80,7 @@ def generate_launch_description():
         SetParameter("static_mapper.esdf_slice_min_height", 0.25),
         SetParameter("dynamic_mapper.esdf_slice_height", 0.25),
         SetParameter("dynamic_mapper.esdf_slice_min_height", 0.25),
-        # Load Nav2 params globally BEFORE creating the component container (required by composition)
+        # Load Nav2 params globally BEFORE creating the component container (composition)
         SetParametersFromFile(nav_params_file),
         # Bridge Isaac Sim 6.2 TF tree (front_stereo_camera_left_rgb) to camera optical frame_id
         Node(

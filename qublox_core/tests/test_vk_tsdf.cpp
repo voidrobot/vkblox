@@ -23,13 +23,9 @@ void expect_true(bool cond, const std::string& msg) {
   }
 }
 
-void compare_tsdf_layers(
-    const qublox::TsdfLayer& cpu_layer,
-    const qublox::TsdfLayer& gpu_layer,
-    const std::string& label,
-    float dist_tol,
-    float weight_tol,
-    double min_within_tol_ratio = 1.0) {
+void compare_tsdf_layers(const qublox::TsdfLayer& cpu_layer, const qublox::TsdfLayer& gpu_layer,
+                         const std::string& label, float dist_tol, float weight_tol,
+                         double min_within_tol_ratio = 1.0) {
   size_t matched = 0;
   size_t within_tol = 0;
   size_t cpu_only = 0;
@@ -42,7 +38,8 @@ void compare_tsdf_layers(
     const auto* gb = gpu_layer.get_block(bidx);
     for (int i = 0; i < qublox::kVoxelsPerBlock; ++i) {
       const auto& cv = cb->voxels[static_cast<size_t>(i)];
-      if (cv.weight <= 0.0f) continue;
+      if (cv.weight <= 0.0f)
+        continue;
       if (gb == nullptr || gb->voxels[static_cast<size_t>(i)].weight <= 0.0f) {
         ++cpu_only;
         continue;
@@ -65,12 +62,9 @@ void compare_tsdf_layers(
       (matched > 0) ? (static_cast<double>(within_tol) / static_cast<double>(matched)) : 0.0;
   std::cout << std::fixed << std::setprecision(6);
   std::cout << "[COMPARE " << label << "] cpu_blocks=" << cpu_layer.num_blocks()
-            << ", gpu_blocks=" << gpu_layer.num_blocks()
-            << ", matched_vox=" << matched
-            << ", cpu_only_vox=" << cpu_only
-            << ", within_tol=" << (within_ratio * 100.0) << "%"
-            << ", mean_dist_err=" << mean_dist_err
-            << ", max_dist_err=" << max_dist_err
+            << ", gpu_blocks=" << gpu_layer.num_blocks() << ", matched_vox=" << matched
+            << ", cpu_only_vox=" << cpu_only << ", within_tol=" << (within_ratio * 100.0) << "%"
+            << ", mean_dist_err=" << mean_dist_err << ", max_dist_err=" << max_dist_err
             << ", max_weight_err=" << max_weight_err << "\n";
 
   expect_true(matched > 1000, label + ": matched voxels > 1000");
@@ -143,10 +137,10 @@ void test_gpu_vs_cpu_synthetic_plane(const qublox::vk::VulkanContext& ctx) {
   qublox::gpu::VulkanTsdfMapper mapper(ctx, gcfg);
 
   for (int iter = 0; iter < 3; ++iter) {
-    qublox::cpu_ref::integrate_depth_tsdf(
-        depth, cam, qublox::Transform::identity(), icfg, cpu_tsdf, &mask);
-    qublox::cpu_ref::integrate_color(
-        color, depth, cam, qublox::Transform::identity(), icfg, cpu_tsdf, cpu_color, &mask);
+    qublox::cpu_ref::integrate_depth_tsdf(depth, cam, qublox::Transform::identity(), icfg, cpu_tsdf,
+                                          &mask);
+    qublox::cpu_ref::integrate_color(color, depth, cam, qublox::Transform::identity(), icfg,
+                                     cpu_tsdf, cpu_color, &mask);
 
     mapper.integrate_depth(depth, cam, qublox::Transform::identity(), &mask);
     mapper.integrate_color(color, depth, cam, qublox::Transform::identity(), &mask);
@@ -164,16 +158,18 @@ void test_gpu_vs_cpu_synthetic_plane(const qublox::vk::VulkanContext& ctx) {
   for (const auto& bidx : cpu_color.get_all_block_indices()) {
     const auto* cb = cpu_color.get_block(bidx);
     const auto* gb = gpu_color.get_block(bidx);
-    if (gb == nullptr) continue;
+    if (gb == nullptr)
+      continue;
     for (int i = 0; i < qublox::kVoxelsPerBlock; ++i) {
-      if (cb->voxels[static_cast<size_t>(i)].weight <= 0.0f) continue;
-      if (gb->voxels[static_cast<size_t>(i)].weight <= 0.0f) continue;
+      if (cb->voxels[static_cast<size_t>(i)].weight <= 0.0f)
+        continue;
+      if (gb->voxels[static_cast<size_t>(i)].weight <= 0.0f)
+        continue;
       uint8_t cr, cg, cb_, ca, gr, gg, gb_, ga;
       qublox::unpack_rgba8(cb->voxels[static_cast<size_t>(i)].rgba_packed, cr, cg, cb_, ca);
       qublox::unpack_rgba8(gb->voxels[static_cast<size_t>(i)].rgba_packed, gr, gg, gb_, ga);
-      expect_true(std::abs(int(cr) - int(gr)) <= 1 &&
-                  std::abs(int(cg) - int(gg)) <= 1 &&
-                  std::abs(int(cb_) - int(gb_)) <= 1,
+      expect_true(std::abs(int(cr) - int(gr)) <= 1 && std::abs(int(cg) - int(gg)) <= 1 &&
+                      std::abs(int(cb_) - int(gb_)) <= 1,
                   "Color channel matches CPU within +-1 LSB");
       ++color_checked;
     }
@@ -210,8 +206,8 @@ void test_gpu_vs_cpu_3dmatch(const qublox::vk::VulkanContext& ctx) {
 
   qublox::TsdfLayer gpu_tsdf(kVoxelSize);
   mapper.download_tsdf_layer(gpu_tsdf);
-  // Real depth images have discrete pixel-edge discontinuities where FMA rounding can flip u/v by 1px
-  // on <0.01% of voxels; enforce >=99.95% within 1e-4m and mean_dist_err <= 1e-4m.
+  // Real depth images have discrete pixel-edge discontinuities where FMA rounding can flip u/v by
+  // 1px on <0.01% of voxels; enforce >=99.95% within 1e-4m and mean_dist_err <= 1e-4m.
   compare_tsdf_layers(cpu_tsdf, gpu_tsdf, "3DMatch_5frames", 1e-4f, 1e-4f, 0.9995);
   std::cout << "[PASS] test_gpu_vs_cpu_3dmatch\n";
 }
@@ -273,7 +269,8 @@ void test_independent_pose_color_integration(const qublox::vk::VulkanContext& ct
   const auto T0 = qublox::Transform::identity();
   mapper.integrate_depth(depth, cam, T0);
 
-  // Move depth integration far away (x = +10m) so last_depth_pose_'s visible blocks no longer overlap T0.
+  // Move depth integration far away (x = +10m) so last_depth_pose_'s visible blocks no longer
+  // overlap T0.
   qublox::Transform T_far = T0;
   T_far.t = {10.0f, 0.0f, 0.0f};
   mapper.integrate_depth(depth, cam, T_far);
@@ -287,12 +284,14 @@ void test_independent_pose_color_integration(const qublox::vk::VulkanContext& ct
   size_t colored_voxels_at_origin = 0;
   for (const auto& bidx : clayer.get_all_block_indices()) {
     // Only count blocks near x == 0 (T0), not x == 10m (T_far).
-    if (std::abs(bidx.x) > 5) continue;
+    if (std::abs(bidx.x) > 5)
+      continue;
     const auto* blk = clayer.get_block(bidx);
-    if (!blk) continue;
+    if (!blk)
+      continue;
     for (const auto& v : blk->voxels) {
       if (v.weight > 0.0f) {
-        const uint8_t g = static_cast<uint8_t>((v.rgba_packed >> 8u) & 0xFFu);
+        const auto g = static_cast<uint8_t>((v.rgba_packed >> 8u) & 0xFFu);
         expect_true(g >= 170u && g <= 190u, "Color voxel green channel matches input ~180");
         ++colored_voxels_at_origin;
       }
@@ -312,8 +311,8 @@ int main() {
     opts.enable_validation = true;
     qublox::vk::VulkanContext ctx(opts);
 
-    std::cout << "[test_vk_tsdf] Active device: " << ctx.device_info().device_name
-              << " (" << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
+    std::cout << "[test_vk_tsdf] Active device: " << ctx.device_info().device_name << " ("
+              << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
               << ", validation=" << (ctx.validation_enabled() ? "ON" : "OFF") << "\n";
 
     test_gpu_prefix_sum_exact(ctx);

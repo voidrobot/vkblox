@@ -35,8 +35,8 @@ inline float compute_dropoff(float measured_depth, float voxel_depth, float trun
   return 1.0f;
 }
 
-inline float compute_inverse_square(
-    float measured_depth, float voxel_depth, float truncation_distance) {
+inline float compute_inverse_square(float measured_depth, float voxel_depth,
+                                    float truncation_distance) {
   if (voxel_depth <= kWeightEpsilon) {
     return 1.0f;
   }
@@ -46,8 +46,8 @@ inline float compute_inverse_square(
   return 1.0f / (voxel_depth * voxel_depth);
 }
 
-inline float compute_tsdf_distance_penalty(
-    float measured_depth, float voxel_depth, float truncation_distance) {
+inline float compute_tsdf_distance_penalty(float measured_depth, float voxel_depth,
+                                           float truncation_distance) {
   const float tsdf_distance = measured_depth - voxel_depth;
   if (std::abs(tsdf_distance) >= truncation_distance) {
     return 0.1f;
@@ -59,11 +59,8 @@ inline float compute_linear_with_max(float voxel_depth) {
   return (voxel_depth > 1.0f) ? (1.0f / voxel_depth) : 1.0f;
 }
 
-inline float evaluate_weighting_function(
-    WeightingFunctionType type,
-    float measured_depth,
-    float voxel_depth,
-    float truncation_distance) {
+inline float evaluate_weighting_function(WeightingFunctionType type, float measured_depth,
+                                         float voxel_depth, float truncation_distance) {
   switch (type) {
     case WeightingFunctionType::kConstantWeight:
       return 1.0f;

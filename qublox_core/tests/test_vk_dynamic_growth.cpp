@@ -30,7 +30,8 @@ int main() {
     vk::VulkanContext ctx(opts);
     check(ctx.buffer_device_address_enabled(), "Vulkan 1.2 bufferDeviceAddress must be enabled");
 
-    // Start at 1 chunk (8,192 blocks) with unlimited growth (max_blocks = 0) and small hash table (16,384).
+    // Start at 1 chunk (8,192 blocks) with unlimited growth (max_blocks = 0) and small hash table
+    // (16,384).
     gpu::VulkanTsdfMapperConfig mcfg{};
     mcfg.voxel_size_m = 0.05f;
     mcfg.max_blocks = 0u;  // unlimited
@@ -66,14 +67,16 @@ int main() {
       }
     }
 
-    // Translate camera along a grid of non-overlapping positions until > 26,000 blocks are allocated
-    // (forces >= 4 BDA chunks and >= 2 GPU hash table rehashes: 16384 -> 65536 -> 262144).
+    // Translate camera along a grid of non-overlapping positions until > 26,000 blocks are
+    // allocated (forces >= 4 BDA chunks and >= 2 GPU hash table rehashes: 16384 -> 65536 ->
+    // 262144).
     uint32_t step = 0u;
     while (mapper.allocated_block_count() <= 26000u && step < 120u) {
+      const uint32_t grid_row = step / 12u;
       const float tx = static_cast<float>(step % 12u) * 6.0f;
-      const float ty = static_cast<float>(step / 12u) * 6.0f;
-      const Transform T_L_C = Transform::from_translation_quaternion(
-          Vec3f{tx, ty, 0.5f}, Quatf{1.0f, 0.0f, 0.0f, 0.0f});
+      const float ty = static_cast<float>(grid_row) * 6.0f;
+      const Transform T_L_C = Transform::from_translation_quaternion(Vec3f{tx, ty, 0.5f},
+                                                                     Quatf{1.0f, 0.0f, 0.0f, 0.0f});
       const auto stats = mapper.integrate_depth(depth, cam, T_L_C, &mask);
       check(stats.overflow_count == 0u,
             "Unexpected overflow_count=" + std::to_string(stats.overflow_count) +
@@ -89,12 +92,9 @@ int main() {
     const uint32_t chunks = mapper.chunk_count();
     const uint32_t rehashes = mapper.rehash_count();
 
-    std::cout << "[test_vk_dynamic_growth] steps=" << step
-              << " allocated=" << allocated
-              << " active=" << active
-              << " capacity=" << mapper.capacity_blocks()
-              << " chunks=" << chunks
-              << " hash_capacity=" << mapper.hash_capacity()
+    std::cout << "[test_vk_dynamic_growth] steps=" << step << " allocated=" << allocated
+              << " active=" << active << " capacity=" << mapper.capacity_blocks()
+              << " chunks=" << chunks << " hash_capacity=" << mapper.hash_capacity()
               << " rehashes=" << rehashes << "\n";
 
     check(allocated > 20000u, "Must allocate > 20,000 blocks");

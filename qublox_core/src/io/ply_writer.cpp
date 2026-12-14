@@ -17,19 +17,17 @@ struct SurfacePoint {
 };
 }  // namespace
 
-size_t write_tsdf_surface_ply(
-    const TsdfLayer& tsdf_layer,
-    const ColorLayer* color_layer,
-    const std::filesystem::path& output_path,
-    float min_weight,
-    float max_abs_distance_vox) {
+size_t write_tsdf_surface_ply(const TsdfLayer& tsdf_layer, const ColorLayer* color_layer,
+                              const std::filesystem::path& output_path, float min_weight,
+                              float max_abs_distance_vox) {
   const float voxel_size = tsdf_layer.voxel_size();
   const float dist_thresh = max_abs_distance_vox * voxel_size;
 
   std::vector<SurfacePoint> points;
   for (const auto& bidx : tsdf_layer.get_all_block_indices()) {
     const auto* tb = tsdf_layer.get_block(bidx);
-    if (tb == nullptr) continue;
+    if (tb == nullptr)
+      continue;
     const auto* cb = (color_layer != nullptr) ? color_layer->get_block(bidx) : nullptr;
 
     for (int vz = 0; vz < kVoxelsPerSide; ++vz) {
@@ -70,18 +68,14 @@ size_t write_tsdf_surface_ply(
       << "end_header\n";
 
   for (const auto& pt : points) {
-    out << pt.x << " " << pt.y << " " << pt.z << " "
-        << static_cast<int>(pt.r) << " "
-        << static_cast<int>(pt.g) << " "
-        << static_cast<int>(pt.b) << "\n";
+    out << pt.x << " " << pt.y << " " << pt.z << " " << static_cast<int>(pt.r) << " "
+        << static_cast<int>(pt.g) << " " << static_cast<int>(pt.b) << "\n";
   }
 
   return points.size();
 }
 
-size_t write_triangle_mesh_ply(
-    const TriangleMesh& mesh,
-    const std::filesystem::path& output_path) {
+size_t write_triangle_mesh_ply(const TriangleMesh& mesh, const std::filesystem::path& output_path) {
   if (output_path.has_parent_path()) {
     std::filesystem::create_directories(output_path.parent_path());
   }
@@ -116,8 +110,7 @@ size_t write_triangle_mesh_ply(
     if (i < mesh.rgba_colors.size()) {
       unpack_rgba8(mesh.rgba_colors[i], r, g, b, a);
     }
-    out << p.x << " " << p.y << " " << p.z << " "
-        << n.x << " " << n.y << " " << n.z << " "
+    out << p.x << " " << p.y << " " << p.z << " " << n.x << " " << n.y << " " << n.z << " "
         << static_cast<int>(r) << " " << static_cast<int>(g) << " " << static_cast<int>(b) << "\n";
   }
 

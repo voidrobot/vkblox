@@ -9,6 +9,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 
@@ -24,7 +25,8 @@ const qublox::TsdfVoxel* sample_tsdf(const qublox::TsdfLayer& layer, const qublo
   const float vs = layer.voxel_size();
   const qublox::Index3D bidx = qublox::position_to_block_index(p, vs);
   const auto* blk = layer.get_block(bidx);
-  if (blk == nullptr) return nullptr;
+  if (blk == nullptr)
+    return nullptr;
   const int gx = static_cast<int>(std::floor(p.x / vs));
   const int gy = static_cast<int>(std::floor(p.y / vs));
   const int gz = static_cast<int>(std::floor(p.z / vs));
@@ -35,7 +37,8 @@ const qublox::EsdfVoxel* sample_esdf(const qublox::EsdfLayer& layer, const qublo
   const float vs = layer.voxel_size();
   const qublox::Index3D bidx = qublox::position_to_block_index(p, vs);
   const auto* blk = layer.get_block(bidx);
-  if (blk == nullptr) return nullptr;
+  if (blk == nullptr)
+    return nullptr;
   const int gx = static_cast<int>(std::floor(p.x / vs));
   const int gy = static_cast<int>(std::floor(p.y / vs));
   const int gz = static_cast<int>(std::floor(p.z / vs));
@@ -68,7 +71,8 @@ void test_tsdf_decay_and_lidar_parity(const qublox::vk::VulkanContext& ctx) {
   for (int iter = 0; iter < 12; ++iter) {
     evicted_protected += mapper.decay_tsdf(0.5f, 0.02f, true, 10u);
   }
-  expect_true(evicted_protected == 0u, "decay_tsdf(exclude_frames=10) x12 must protect current-view blocks");
+  expect_true(evicted_protected == 0u,
+              "decay_tsdf(exclude_frames=10) x12 must protect current-view blocks");
 
   // Decay with exclude_frames=0 and threshold=0.02 (well below initial weight ~0.25):
   // requires actual exponential decay (decay_factor=0.5) to evict all blocks.
@@ -81,30 +85,31 @@ void test_tsdf_decay_and_lidar_parity(const qublox::vk::VulkanContext& ctx) {
 
   // Consume cleared block indices
   const auto cleared_indices = mapper.consume_cleared_block_indices();
-  expect_true(!cleared_indices.empty(), "consume_cleared_block_indices() must return cleared blocks");
+  expect_true(!cleared_indices.empty(),
+              "consume_cleared_block_indices() must return cleared blocks");
 
-  // Test 2: merge_slices_elementwise_min() should take element-wise minimum respecting unknown_value
-  // Create two synthetic slices
+  // Test 2: merge_slices_elementwise_min() should take element-wise minimum respecting
+  // unknown_value Create two synthetic slices
   qublox::EsdfSlice2D slice_a{};
   slice_a.width = 4;
   slice_a.height = 4;
   slice_a.voxel_size = kVoxelSize;
   slice_a.distances.resize(16, qublox::kEsdfUnknownDistanceOptimistic);
   // Set some observed values (negative for obstacles, positive for freespace)
-  slice_a.distances[0] = -0.5f;   // obstacle
-  slice_a.distances[1] = 1.2f;    // freespace
-  slice_a.distances[5] = -0.8f;   // obstacle
-  slice_a.distances[10] = 2.0f;   // freespace
+  slice_a.distances[0] = -0.5f;  // obstacle
+  slice_a.distances[1] = 1.2f;   // freespace
+  slice_a.distances[5] = -0.8f;  // obstacle
+  slice_a.distances[10] = 2.0f;  // freespace
 
   qublox::EsdfSlice2D slice_b{};
   slice_b.width = 4;
   slice_b.height = 4;
   slice_b.voxel_size = kVoxelSize;
   slice_b.distances.resize(16, qublox::kEsdfUnknownDistanceOptimistic);
-  slice_b.distances[0] = 0.3f;    // freespace (min with slice_a should be -0.5)
-  slice_b.distances[1] = -0.2f;   // obstacle (min with slice_a should be -0.2)
-  slice_b.distances[5] = 0.9f;    // freespace (min with slice_a should be -0.8)
-  slice_b.distances[10] = 1.5f;   // freespace (min with slice_a should be 1.5)
+  slice_b.distances[0] = 0.3f;   // freespace (min with slice_a should be -0.5)
+  slice_b.distances[1] = -0.2f;  // obstacle (min with slice_a should be -0.2)
+  slice_b.distances[5] = 0.9f;   // freespace (min with slice_a should be -0.8)
+  slice_b.distances[10] = 1.5f;  // freespace (min with slice_a should be 1.5)
 
   // Merge with optimistic unknown value
   const auto merged = qublox::gpu::VulkanDynamicLayer::merge_slices_elementwise_min(
@@ -137,11 +142,11 @@ void test_tsdf_decay_and_lidar_parity(const qublox::vk::VulkanContext& ctx) {
   constexpr int kNumElevationSamples = 8;
 
   for (int az = 0; az < kNumAzimuthSamples; ++az) {
-    const float azimuth_rad = 2.0f * 3.14159265359f * static_cast<float>(az) / 
-                               static_cast<float>(kNumAzimuthSamples);
+    const float azimuth_rad = 2.0f * std::numbers::pi_v<float> * static_cast<float>(az) /
+                              static_cast<float>(kNumAzimuthSamples);
     for (int el = 0; el < kNumElevationSamples; ++el) {
-      const float elevation_rad = -0.26179938779f + 0.52359877559f * 
-                                  static_cast<float>(el) / static_cast<float>(kNumElevationSamples);
+      const float elevation_rad = -0.26179938779f + 0.52359877559f * static_cast<float>(el) /
+                                                        static_cast<float>(kNumElevationSamples);
       const float x = kRingRadius * std::cos(azimuth_rad) * std::cos(elevation_rad);
       const float y = kRingRadius * std::sin(azimuth_rad) * std::cos(elevation_rad);
       const float z = kRingRadius * std::sin(elevation_rad);
@@ -152,20 +157,20 @@ void test_tsdf_decay_and_lidar_parity(const qublox::vk::VulkanContext& ctx) {
   // Convert point cloud to depth image
   const auto range_image = lidar.pointcloud_to_depth_image(ring_points);
   expect_true(range_image.width == lidar.num_azimuth_divisions &&
-              range_image.height == lidar.num_elevation_divisions,
+                  range_image.height == lidar.num_elevation_divisions,
               "Lidar range image dimensions match lidar config");
 
   // Reset mapper and integrate lidar data
   mapper.reset();
-  const auto stats = mapper.integrate_lidar(range_image, lidar, qublox::Transform::identity(), 10.0f);
+  const auto stats =
+      mapper.integrate_lidar(range_image, lidar, qublox::Transform::identity(), 10.0f);
   const uint32_t lidar_blocks = mapper.active_block_count();
   expect_true(stats.visible_blocks > 0u && lidar_blocks > 0u,
               "integrate_lidar() must allocate and integrate blocks");
 
   std::cout << std::fixed << std::setprecision(3);
   std::cout << "[PASS] test_tsdf_decay_and_lidar_parity ("
-            << "blocks_before_decay=" << blocks_before
-            << ", evicted_count=" << evicted_count
+            << "blocks_before_decay=" << blocks_before << ", evicted_count=" << evicted_count
             << ", cleared_indices=" << cleared_indices.size()
             << ", merged_cell0=" << merged.distances[0] << "m"
             << ", lidar_allocated_blocks=" << lidar_blocks << ")\n";
@@ -222,7 +227,8 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
     dyn_layer.integrate_dynamic_occupancy(mapper, true);
   }
 
-  // 1. Verify static TSDF at z = 1.5m is NOT corrupted by the dynamic object (still positive freespace > 0.15m)
+  // 1. Verify static TSDF at z = 1.5m is NOT corrupted by the dynamic object (still positive
+  // freespace > 0.15m)
   qublox::TsdfLayer tsdf_after_dyn(kVoxelSize);
   mapper.download_tsdf_layer(tsdf_after_dyn);
   const auto* tv_dyn_pos = sample_tsdf(tsdf_after_dyn, {0.025f, 0.025f, 1.525f});
@@ -277,7 +283,8 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
   }
   expect_true(fast_obs > 100u, "Fast 2D slice has >100 observed cells");
 
-  // Re-introduce dynamic object and confirm compute_fast_slice_2d drops distance near (0,0) to 0.0m!
+  // Re-introduce dynamic object and confirm compute_fast_slice_2d drops distance near (0,0) to
+  // 0.0m!
   for (int f = 0; f < 3; ++f) {
     mapper.integrate_depth(dyn_depth, cam, qublox::Transform::identity(), &dyn_mask);
     dyn_layer.integrate_dynamic_occupancy(mapper, true);
@@ -285,9 +292,11 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
   const auto fast_with_dyn = dyn_layer.compute_fast_slice_2d(mapper, ecfg, true);
   size_t zero_cells_dyn = 0;
   for (float d : fast_with_dyn.distances) {
-    if (d >= 0.0f && d < 1e-3f) ++zero_cells_dyn;
+    if (d >= 0.0f && d < 1e-3f)
+      ++zero_cells_dyn;
   }
-  expect_true(zero_cells_dyn > 10u, "Fast 2D slice detects dynamic obstacle cells at distance == 0");
+  expect_true(zero_cells_dyn > 10u,
+              "Fast 2D slice detects dynamic obstacle cells at distance == 0");
 
   // Verify extract_dynamic_occupied_points returns non-empty 3D points near z=1.5m
   std::vector<qublox::Vec3f> dyn_pts;
@@ -295,16 +304,16 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
   expect_true(!dyn_pts.empty(), "extract_dynamic_occupied_points returns non-empty points");
   size_t near_obstacle = 0;
   for (const auto& p : dyn_pts) {
-    if (p.z > 1.2f && p.z < 1.8f) ++near_obstacle;
+    if (p.z > 1.2f && p.z < 1.8f)
+      ++near_obstacle;
   }
   expect_true(near_obstacle > 0u, "Extracted dynamic occupied points lie near z=1.5m obstacle");
 
   std::cout << std::fixed << std::setprecision(3);
   std::cout << "[PASS] test_dynamic_ghost_suppression_and_esdf (hc_freespace=" << hc_freespace
-            << ", dyn_occ_present=" << dyn_occ_present
-            << ", dyn_occ_after=" << dyn_occ_after
-            << ", esdf_cleared_d=" << ev_cleared->distance_m << "m"
-            << ", fast_2d_obs=" << fast_obs << ", fast_2d_dyn_zeros=" << zero_cells_dyn
+            << ", dyn_occ_present=" << dyn_occ_present << ", dyn_occ_after=" << dyn_occ_after
+            << ", esdf_cleared_d=" << ev_cleared->distance_m << "m" << ", fast_2d_obs=" << fast_obs
+            << ", fast_2d_dyn_zeros=" << zero_cells_dyn
             << ", combined_esdf_ms=" << estats.total_gpu_ms
             << ", dmabuf_enabled=" << (ctx.dmabuf_import_enabled() ? "YES" : "NO") << ")\n";
 }
@@ -317,8 +326,8 @@ int main() {
     opts.enable_validation = true;
     qublox::vk::VulkanContext ctx(opts);
 
-    std::cout << "[test_vk_dynamic] Active device: " << ctx.device_info().device_name
-              << " (" << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
+    std::cout << "[test_vk_dynamic] Active device: " << ctx.device_info().device_name << " ("
+              << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
               << ", dmabuf=" << (ctx.dmabuf_import_enabled() ? "ON" : "OFF") << "\n";
 
     test_dynamic_ghost_suppression_and_esdf(ctx);

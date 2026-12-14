@@ -22,9 +22,9 @@ void expect_true(bool cond, const std::string& msg) {
 
 void expect_near(float actual, float expected, float tol, const std::string& msg) {
   if (std::abs(actual - expected) > tol) {
-    throw std::runtime_error(
-        "TEST FAILED: " + msg + " (actual=" + std::to_string(actual) +
-        ", expected=" + std::to_string(expected) + ", tol=" + std::to_string(tol) + ")");
+    throw std::runtime_error("TEST FAILED: " + msg + " (actual=" + std::to_string(actual) +
+                             ", expected=" + std::to_string(expected) +
+                             ", tol=" + std::to_string(tol) + ")");
   }
 }
 
@@ -32,7 +32,8 @@ const qublox::TsdfVoxel* sample_tsdf_at(const qublox::TsdfLayer& layer, const qu
   const float vs = layer.voxel_size();
   const qublox::Index3D bidx = qublox::position_to_block_index(p, vs);
   const auto* block = layer.get_block(bidx);
-  if (block == nullptr) return nullptr;
+  if (block == nullptr)
+    return nullptr;
   const int gx = static_cast<int>(std::floor(p.x / vs));
   const int gy = static_cast<int>(std::floor(p.y / vs));
   const int gz = static_cast<int>(std::floor(p.z / vs));
@@ -46,7 +47,8 @@ const qublox::EsdfVoxel* sample_esdf_at(const qublox::EsdfLayer& layer, const qu
   const float vs = layer.voxel_size();
   const qublox::Index3D bidx = qublox::position_to_block_index(p, vs);
   const auto* block = layer.get_block(bidx);
-  if (block == nullptr) return nullptr;
+  if (block == nullptr)
+    return nullptr;
   const int gx = static_cast<int>(std::floor(p.x / vs));
   const int gy = static_cast<int>(std::floor(p.y / vs));
   const int gz = static_cast<int>(std::floor(p.z / vs));
@@ -76,19 +78,21 @@ void test_synthetic_plane_tsdf_and_esdf() {
   cfg.truncation_distance_vox = 4.0f;  // 0.20 m
   cfg.max_integration_distance_m = 4.0f;
 
-  const size_t updated = qublox::cpu_ref::integrate_depth_tsdf(
-      depth, cam, qublox::Transform::identity(), cfg, tsdf);
+  const size_t updated =
+      qublox::cpu_ref::integrate_depth_tsdf(depth, cam, qublox::Transform::identity(), cfg, tsdf);
   expect_true(updated > 10000, "Expected >10000 updated TSDF voxels for plane");
 
   const size_t color_updated = qublox::cpu_ref::integrate_color(
       color, depth, cam, qublox::Transform::identity(), cfg, tsdf, colors);
   expect_true(color_updated > 1000, "Expected >1000 updated Color voxels for plane");
 
-  // Check exact projective TSDF along optical axis (x=0.025, y=0.025) with default kInverseSquareWeight.
+  // Check exact projective TSDF along optical axis (x=0.025, y=0.025) with default
+  // kInverseSquareWeight.
   const auto* v_front_near = sample_tsdf_at(tsdf, {0.025f, 0.025f, 1.975f});
   expect_true(v_front_near != nullptr && v_front_near->weight > 0.0f, "v_front_near observed");
   expect_near(v_front_near->distance, 0.025f, 1e-4f, "TSDF at z=1.975m");
-  expect_near(v_front_near->weight, 1.0f / (1.975f * 1.975f), 1e-4f, "InverseSquare weight at z=1.975m");
+  expect_near(v_front_near->weight, 1.0f / (1.975f * 1.975f), 1e-4f,
+              "InverseSquare weight at z=1.975m");
 
   const auto* v_front_mid = sample_tsdf_at(tsdf, {0.025f, 0.025f, 1.825f});
   expect_true(v_front_mid != nullptr && v_front_mid->weight > 0.0f, "v_front_mid observed");
@@ -105,7 +109,8 @@ void test_synthetic_plane_tsdf_and_esdf() {
   const auto* v_behind_far = sample_tsdf_at(tsdf, {0.025f, 0.025f, 2.325f});
   expect_true(v_behind_far == nullptr || v_behind_far->weight == 0.0f, "Behind -trunc unobserved");
 
-  // Compute exact 3D ESDF and 2D slice (upstream site rule: is_inside && |tsdf| <= max_site_distance_m).
+  // Compute exact 3D ESDF and 2D slice (upstream site rule: is_inside && |tsdf| <=
+  // max_site_distance_m).
   qublox::EsdfLayer esdf(kVoxelSize);
   qublox::cpu_ref::EsdfIntegratorConfig esdf_cfg{};
   esdf_cfg.max_site_distance_vox = 1.0f;  // 0.05 m -> z=2.025 (-0.025m) is inside site
@@ -159,8 +164,8 @@ void test_dynamic_mask_blocks_tsdf_update() {
 
   qublox::TsdfLayer tsdf(0.05f);
   qublox::cpu_ref::TsdfIntegratorConfig cfg{};
-  qublox::cpu_ref::integrate_depth_tsdf(
-      depth, cam, qublox::Transform::identity(), cfg, tsdf, &mask);
+  qublox::cpu_ref::integrate_depth_tsdf(depth, cam, qublox::Transform::identity(), cfg, tsdf,
+                                        &mask);
 
   const auto* masked_vox = sample_tsdf_at(tsdf, {0.025f, 0.025f, 1.975f});
   expect_true(masked_vox == nullptr || masked_vox->weight == 0.0f,
@@ -189,8 +194,8 @@ void test_3dmatch_if_available() {
     const auto frame = loader.load_frame(i);
     qublox::cpu_ref::integrate_depth_tsdf(frame.depth, frame.camera, frame.T_L_C, cfg, tsdf);
     if (!frame.color.empty()) {
-      qublox::cpu_ref::integrate_color(
-          frame.color, frame.depth, frame.camera, frame.T_L_C, cfg, tsdf, colors);
+      qublox::cpu_ref::integrate_color(frame.color, frame.depth, frame.camera, frame.T_L_C, cfg,
+                                       tsdf, colors);
     }
   }
   expect_true(tsdf.num_blocks() > 50, "3DMatch integrated > 50 blocks");

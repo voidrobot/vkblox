@@ -135,9 +135,9 @@ VulkanDeviceInfo inspect_physical_device(VkPhysicalDevice phys, uint32_t index) 
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     if ((mt.propertyFlags & uma_mask) == uma_mask) {
       info.has_uma_host_visible_device_local = true;
-      info.uma_heap_size_bytes = std::max(
-          info.uma_heap_size_bytes,
-          static_cast<uint64_t>(mem_props.memoryHeaps[mt.heapIndex].size));
+      info.uma_heap_size_bytes =
+          std::max(info.uma_heap_size_bytes,
+                   static_cast<uint64_t>(mem_props.memoryHeaps[mt.heapIndex].size));
     }
   }
 
@@ -152,14 +152,14 @@ VulkanDeviceInfo inspect_physical_device(VkPhysicalDevice phys, uint32_t index) 
     ext_set.emplace(e.extensionName);
   }
 
-  info.ext_external_memory_dma_buf = ext_set.count("VK_EXT_external_memory_dma_buf") > 0;
-  info.ext_shader_atomic_float = ext_set.count("VK_EXT_shader_atomic_float") > 0;
-  info.khr_buffer_device_address = ext_set.count("VK_KHR_buffer_device_address") > 0;
-  info.khr_shader_float16_int8 = ext_set.count("VK_KHR_shader_float16_int8") > 0;
-  info.khr_16bit_storage = ext_set.count("VK_KHR_16bit_storage") > 0;
-  info.khr_8bit_storage = ext_set.count("VK_KHR_8bit_storage") > 0;
-  info.khr_timeline_semaphore = ext_set.count("VK_KHR_timeline_semaphore") > 0;
-  info.ext_memory_budget = ext_set.count("VK_EXT_memory_budget") > 0;
+  info.ext_external_memory_dma_buf = ext_set.contains("VK_EXT_external_memory_dma_buf");
+  info.ext_shader_atomic_float = ext_set.contains("VK_EXT_shader_atomic_float");
+  info.khr_buffer_device_address = ext_set.contains("VK_KHR_buffer_device_address");
+  info.khr_shader_float16_int8 = ext_set.contains("VK_KHR_shader_float16_int8");
+  info.khr_16bit_storage = ext_set.contains("VK_KHR_16bit_storage");
+  info.khr_8bit_storage = ext_set.contains("VK_KHR_8bit_storage");
+  info.khr_timeline_semaphore = ext_set.contains("VK_KHR_timeline_semaphore");
+  info.ext_memory_budget = ext_set.contains("VK_EXT_memory_budget");
 
   // Vulkan 1.2 feature query
   if (base_props.apiVersion >= VK_API_VERSION_1_2) {
@@ -230,11 +230,13 @@ std::string device_type_to_string(VkPhysicalDeviceType type) {
 }
 
 std::filesystem::path resolve_shader_path(const std::string& relative_path) {
-  std::filesystem::path build_candidate = std::filesystem::path(QUBLOX_BUILD_SHADER_DIR) / relative_path;
+  std::filesystem::path build_candidate =
+      std::filesystem::path(QUBLOX_BUILD_SHADER_DIR) / relative_path;
   if (std::filesystem::exists(build_candidate)) {
     return build_candidate;
   }
-  std::filesystem::path install_candidate = std::filesystem::path(QUBLOX_INSTALL_SHADER_DIR) / relative_path;
+  std::filesystem::path install_candidate =
+      std::filesystem::path(QUBLOX_INSTALL_SHADER_DIR) / relative_path;
   if (std::filesystem::exists(install_candidate)) {
     return install_candidate;
   }
@@ -404,8 +406,8 @@ VulkanContext::~VulkanContext() {
   }
 }
 
-uint32_t VulkanContext::find_memory_type(
-    uint32_t type_filter, VkMemoryPropertyFlags required) const {
+uint32_t VulkanContext::find_memory_type(uint32_t type_filter,
+                                         VkMemoryPropertyFlags required) const {
   VkPhysicalDeviceMemoryProperties mem_props{};
   vkGetPhysicalDeviceMemoryProperties(physical_device_, &mem_props);
   for (uint32_t i = 0; i < mem_props.memoryTypeCount; ++i) {
@@ -430,8 +432,7 @@ Buffer VulkanContext::create_storage_buffer(VkDeviceSize size, bool prefer_uma,
   VkBufferCreateInfo buf_info{};
   buf_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   buf_info.size = size;
-  buf_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+  buf_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                    VK_BUFFER_USAGE_TRANSFER_DST_BIT;
   if (enable_bda) {
     buf_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -447,10 +448,9 @@ Buffer VulkanContext::create_storage_buffer(VkDeviceSize size, bool prefer_uma,
   VkMemoryPropertyFlags chosen_flags = 0;
 
   if (prefer_uma) {
-    const VkMemoryPropertyFlags uma_flags =
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const VkMemoryPropertyFlags uma_flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     mem_type_idx = find_memory_type(mem_req.memoryTypeBits, uma_flags);
     if (mem_type_idx != UINT32_MAX) {
       chosen_flags = uma_flags;
@@ -533,8 +533,8 @@ Buffer VulkanContext::import_dmabuf_storage_buffer(int dmabuf_fd, VkDeviceSize s
 
   VkMemoryFdPropertiesKHR fd_props{};
   fd_props.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR;
-  VkResult fd_res = get_mem_fd_props(
-      device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, dmabuf_fd, &fd_props);
+  VkResult fd_res = get_mem_fd_props(device_, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+                                     dmabuf_fd, &fd_props);
   if (fd_res != VK_SUCCESS) {
     vkDestroyBuffer(device_, buf.handle, nullptr);
     check_vk(fd_res, "vkGetMemoryFdPropertiesKHR");
@@ -588,10 +588,9 @@ void VulkanContext::destroy_buffer(Buffer& buffer) const {
   buffer.device_address = 0;
 }
 
-ComputePipeline VulkanContext::create_compute_pipeline(
-    const std::filesystem::path& spv_path,
-    uint32_t storage_buffer_binding_count,
-    uint32_t push_constant_size) const {
+ComputePipeline VulkanContext::create_compute_pipeline(const std::filesystem::path& spv_path,
+                                                       uint32_t storage_buffer_binding_count,
+                                                       uint32_t push_constant_size) const {
   ComputePipeline pipe{};
   pipe.binding_count = storage_buffer_binding_count;
   pipe.push_constant_size = push_constant_size;
@@ -669,14 +668,11 @@ void VulkanContext::destroy_compute_pipeline(ComputePipeline& pipeline) const {
   }
 }
 
-DispatchTiming VulkanContext::dispatch_sync(
-    const ComputePipeline& pipeline,
-    const std::vector<const Buffer*>& buffers,
-    const void* push_constants,
-    uint32_t push_constant_size,
-    uint32_t group_count_x,
-    uint32_t group_count_y,
-    uint32_t group_count_z) const {
+DispatchTiming VulkanContext::dispatch_sync(const ComputePipeline& pipeline,
+                                            const std::vector<const Buffer*>& buffers,
+                                            const void* push_constants, uint32_t push_constant_size,
+                                            uint32_t group_count_x, uint32_t group_count_y,
+                                            uint32_t group_count_z) const {
   BatchDispatchItem item{};
   item.pipeline = &pipeline;
   item.buffers = buffers;
@@ -766,25 +762,22 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
       writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
       writes[i].pBufferInfo = &buf_infos[i];
     }
-    vkUpdateDescriptorSets(
-        device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0,
+                           nullptr);
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
-    vkCmdBindDescriptorSets(
-        cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline_layout, 0, 1, &desc_set, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline_layout, 0, 1,
+                            &desc_set, 0, nullptr);
     if (!item.push_constants.empty()) {
-      vkCmdPushConstants(
-          cmd,
-          pipeline.pipeline_layout,
-          VK_SHADER_STAGE_COMPUTE_BIT,
-          0,
-          static_cast<uint32_t>(item.push_constants.size()),
-          item.push_constants.data());
+      vkCmdPushConstants(cmd, pipeline.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                         static_cast<uint32_t>(item.push_constants.size()),
+                         item.push_constants.data());
     }
     if (item.group_count_x > active_device_info_.max_compute_work_group_count[0] ||
         item.group_count_y > active_device_info_.max_compute_work_group_count[1] ||
         item.group_count_z > active_device_info_.max_compute_work_group_count[2]) {
-      throw std::runtime_error("Compute dispatch workgroup count exceeds device maxComputeWorkGroupCount.");
+      throw std::runtime_error(
+          "Compute dispatch workgroup count exceeds device maxComputeWorkGroupCount.");
     }
     vkCmdDispatch(cmd, item.group_count_x, item.group_count_y, item.group_count_z);
 
@@ -794,19 +787,11 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
     barrier.dstAccessMask = (idx + 1 == items.size())
                                 ? (VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT)
                                 : (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    vkCmdPipelineBarrier(
-        cmd,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        (idx + 1 == items.size())
-            ? (VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
-            : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        0,
-        1,
-        &barrier,
-        0,
-        nullptr,
-        0,
-        nullptr);
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         (idx + 1 == items.size())
+                             ? (VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+                             : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0, 1, &barrier, 0, nullptr, 0, nullptr);
   }
 
   if (timestamp_query_pool_ != VK_NULL_HANDLE) {
@@ -831,15 +816,9 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
 
   if (timestamp_query_pool_ != VK_NULL_HANDLE) {
     uint64_t timestamps[2] = {0, 0};
-    VkResult qres = vkGetQueryPoolResults(
-        device_,
-        timestamp_query_pool_,
-        0,
-        2,
-        sizeof(timestamps),
-        timestamps,
-        sizeof(uint64_t),
-        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+    VkResult qres =
+        vkGetQueryPoolResults(device_, timestamp_query_pool_, 0, 2, sizeof(timestamps), timestamps,
+                              sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
     if (qres == VK_SUCCESS && timestamps[1] >= timestamps[0]) {
       const double ns = static_cast<double>(timestamps[1] - timestamps[0]) *
                         static_cast<double>(active_device_info_.timestamp_period_ns);

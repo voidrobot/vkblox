@@ -48,7 +48,7 @@ class QubloxMeshDisplay : public rviz_common::MessageFilterDisplay<qublox_msgs::
  private Q_SLOTS:
   void updateCeilingOptions();
 
- private:
+ private:  // NOLINT(readability-redundant-access-specifiers) - ends Qt Q_SLOTS section
   void clear_all_blocks();
   void ensure_material();
   void rebuild_block_object(const BlockKey& key, const qublox_msgs::msg::MeshBlock& block);

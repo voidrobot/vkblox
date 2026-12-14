@@ -37,33 +37,26 @@ class VulkanEsdfIntegrator {
 
   void sync_capacity(uint32_t required_blocks);
 
-  EsdfStats compute_esdf_3d(
-      const VulkanTsdfMapper& mapper,
-      const cpu_ref::EsdfIntegratorConfig& config,
-      uint32_t max_propagation_iters = 16u);
+  EsdfStats compute_esdf_3d(const VulkanTsdfMapper& mapper,
+                            const cpu_ref::EsdfIntegratorConfig& config,
+                            uint32_t max_propagation_iters = 16u);
 
   // Runs sweep + 6-face neighbor propagation on an already-initialized ESDF pool
   // (e.g. initialized by VulkanDynamicLayer combined static+dynamic site shader).
-  EsdfStats sweep_and_propagate(
-      const VulkanTsdfMapper& mapper,
-      uint32_t active_block_count,
-      uint32_t max_dist_sq_vox,
-      uint32_t max_propagation_iters = 16u);
+  EsdfStats sweep_and_propagate(const VulkanTsdfMapper& mapper, uint32_t active_block_count,
+                                uint32_t max_dist_sq_vox, uint32_t max_propagation_iters = 16u);
 
   const vk::Buffer& active_slots_buffer() const { return buf_active_slots_; }
   const vk::Buffer& esdf_pool_buffer() const { return esdf_pool_.chunk_ptrs_buffer(); }
   uint32_t capacity_blocks() const { return capacity_blocks_; }
   uint32_t max_blocks() const { return capacity_blocks_; }
 
-  EsdfSlice2D extract_slice_2d(
-      const VulkanTsdfMapper& mapper,
-      const cpu_ref::EsdfIntegratorConfig& config,
-      float unknown_value = kEsdfUnknownDistance);
+  EsdfSlice2D extract_slice_2d(const VulkanTsdfMapper& mapper,
+                               const cpu_ref::EsdfIntegratorConfig& config,
+                               float unknown_value = kEsdfUnknownDistance);
 
-  void download_esdf_layer(
-      const VulkanTsdfMapper& mapper,
-      const cpu_ref::EsdfIntegratorConfig& config,
-      EsdfLayer& out_layer) const;
+  void download_esdf_layer(const VulkanTsdfMapper& mapper,
+                           const cpu_ref::EsdfIntegratorConfig& config, EsdfLayer& out_layer) const;
 
  private:
   const vk::VulkanContext& ctx_;
@@ -88,10 +81,8 @@ struct MeshBlockData {
 
 class VulkanMeshExtractor {
  public:
-  VulkanMeshExtractor(
-      const vk::VulkanContext& ctx,
-      uint32_t initial_blocks = vk::kBlocksPerChunk,
-      uint32_t max_triangles = 524288u);
+  VulkanMeshExtractor(const vk::VulkanContext& ctx, uint32_t initial_blocks = vk::kBlocksPerChunk,
+                      uint32_t max_triangles = 524288u);
   ~VulkanMeshExtractor();
 
   VulkanMeshExtractor(const VulkanMeshExtractor&) = delete;
@@ -99,19 +90,14 @@ class VulkanMeshExtractor {
 
   void sync_capacity(uint32_t required_blocks);
 
-  MeshStats extract_mesh(
-      const VulkanTsdfMapper& mapper,
-      io::TriangleMesh& out_mesh,
-      float min_weight = 1e-4f,
-      bool weld_vertices = false);
+  MeshStats extract_mesh(const VulkanTsdfMapper& mapper, io::TriangleMesh& out_mesh,
+                         float min_weight = 1e-4f, bool weld_vertices = false);
 
   // Upstream nvblox integrateBlocksGPU equivalent: extracts meshes only for dirty slots.
-  MeshStats extract_blocks_incremental(
-      const VulkanTsdfMapper& mapper,
-      const std::vector<uint32_t>& target_slots,
-      std::vector<MeshBlockData>& out_blocks,
-      float min_weight = 1e-4f,
-      bool weld_vertices = true);
+  MeshStats extract_blocks_incremental(const VulkanTsdfMapper& mapper,
+                                       const std::vector<uint32_t>& target_slots,
+                                       std::vector<MeshBlockData>& out_blocks,
+                                       float min_weight = 1e-4f, bool weld_vertices = true);
 
  private:
   void ensure_triangle_capacity(uint32_t required_triangles);
@@ -131,26 +117,17 @@ class VulkanMeshExtractor {
 
 class VulkanImagePreprocessor {
  public:
-  VulkanImagePreprocessor(
-      const vk::VulkanContext& ctx,
-      uint32_t max_width = 1280u,
-      uint32_t max_height = 720u);
+  VulkanImagePreprocessor(const vk::VulkanContext& ctx, uint32_t max_width = 1280u,
+                          uint32_t max_height = 720u);
   ~VulkanImagePreprocessor();
 
   VulkanImagePreprocessor(const VulkanImagePreprocessor&) = delete;
   VulkanImagePreprocessor& operator=(const VulkanImagePreprocessor&) = delete;
 
-  DepthImage preprocess_depth(
-      const DepthImage& in_depth,
-      int out_width,
-      int out_height,
-      float min_depth_m,
-      float max_depth_m);
+  DepthImage preprocess_depth(const DepthImage& in_depth, int out_width, int out_height,
+                              float min_depth_m, float max_depth_m);
 
-  MaskImage morph_mask(
-      const MaskImage& in_mask,
-      int radius,
-      bool dilate);
+  MaskImage morph_mask(const MaskImage& in_mask, int radius, bool dilate);
 
  private:
   const vk::VulkanContext& ctx_;

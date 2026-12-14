@@ -57,7 +57,8 @@ std::vector<TimestampedPath> parse_tum_index_file(const std::filesystem::path& p
   std::vector<TimestampedPath> out;
   std::string line;
   while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') continue;
+    if (line.empty() || line[0] == '#')
+      continue;
     std::istringstream iss(line);
     TimestampedPath entry{};
     if (iss >> entry.ts >> entry.rel_path) {
@@ -75,7 +76,8 @@ std::vector<TimestampedPose> parse_tum_groundtruth(const std::filesystem::path& 
   std::vector<TimestampedPose> out;
   std::string line;
   while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#') continue;
+    if (line.empty() || line[0] == '#')
+      continue;
     std::istringstream iss(line);
     double ts = 0.0;
     Vec3f t{};
@@ -93,8 +95,8 @@ Transform load_matrix4x4_txt(const std::filesystem::path& path) {
     throw std::runtime_error("Failed to open pose file: " + path.string());
   }
   float m[16] = {};
-  for (int i = 0; i < 16; ++i) {
-    if (!(in >> m[i])) {
+  for (float& val : m) {
+    if (!(in >> val)) {
       throw std::runtime_error("Invalid 4x4 matrix in file: " + path.string());
     }
   }
@@ -120,8 +122,8 @@ Camera load_intrinsics_3x3_txt(const std::filesystem::path& path, int width, int
     throw std::runtime_error("Failed to open camera intrinsics file: " + path.string());
   }
   float k[9] = {};
-  for (int i = 0; i < 9; ++i) {
-    if (!(in >> k[i])) {
+  for (float& val : k) {
+    if (!(in >> val)) {
       throw std::runtime_error("Invalid 3x3 intrinsics in file: " + path.string());
     }
   }
@@ -162,10 +164,8 @@ bool png_read_image_safe(png_structp png, png_bytep* row_ptrs) {
 
 }  // namespace
 
-DepthImage load_depth_png_16bit(
-    const std::filesystem::path& path,
-    float depth_scale,
-    uint16_t invalid_max_value) {
+DepthImage load_depth_png_16bit(const std::filesystem::path& path, float depth_scale,
+                                uint16_t invalid_max_value) {
   FileGuard fg(std::fopen(path.c_str(), "rb"));
   if (fg.fp == nullptr) {
     throw std::runtime_error("Failed to open depth PNG: " + path.string());
@@ -241,13 +241,17 @@ ColorImage load_color_png_rgba8(const std::filesystem::path& path) {
   const png_byte bit_depth = png_get_bit_depth(pg.png, pg.info);
   const png_byte color_type = png_get_color_type(pg.png, pg.info);
 
-  if (bit_depth == 16) png_set_strip_16(pg.png);
-  if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(pg.png);
-  if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(pg.png);
+  if (bit_depth == 16)
+    png_set_strip_16(pg.png);
+  if (color_type == PNG_COLOR_TYPE_PALETTE)
+    png_set_palette_to_rgb(pg.png);
+  if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
+    png_set_expand_gray_1_2_4_to_8(pg.png);
   if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA) {
     png_set_gray_to_rgb(pg.png);
   }
-  if (png_get_valid(pg.png, pg.info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(pg.png);
+  if (png_get_valid(pg.png, pg.info, PNG_INFO_tRNS))
+    png_set_tRNS_to_alpha(pg.png);
   if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_GRAY ||
       color_type == PNG_COLOR_TYPE_PALETTE) {
     png_set_filler(pg.png, 0xFF, PNG_FILLER_AFTER);
@@ -268,9 +272,8 @@ ColorImage load_color_png_rgba8(const std::filesystem::path& path) {
   return img;
 }
 
-ThreeDMatchLoader::ThreeDMatchLoader(
-    const std::filesystem::path& dataset_root,
-    const std::string& sequence)
+ThreeDMatchLoader::ThreeDMatchLoader(const std::filesystem::path& dataset_root,
+                                     const std::string& sequence)
     : seq_dir_(dataset_root / sequence) {
   if (!std::filesystem::exists(seq_dir_)) {
     throw std::runtime_error("3DMatch sequence directory not found: " + seq_dir_.string());
@@ -291,8 +294,8 @@ ThreeDMatchLoader::ThreeDMatchLoader(
 
   // Probe first depth image dimensions to populate Camera.
   const DepthImage first = load_depth_png_16bit(seq_dir_ / (frame_prefixes_[0] + ".depth.png"));
-  camera_ = load_intrinsics_3x3_txt(
-      dataset_root / "camera-intrinsics.txt", first.width, first.height);
+  camera_ =
+      load_intrinsics_3x3_txt(dataset_root / "camera-intrinsics.txt", first.width, first.height);
 }
 
 RgbdFrame ThreeDMatchLoader::load_frame(size_t index) const {
@@ -312,9 +315,7 @@ RgbdFrame ThreeDMatchLoader::load_frame(size_t index) const {
   return frame;
 }
 
-TumRgbdLoader::TumRgbdLoader(
-    const std::filesystem::path& dataset_root,
-    double max_time_diff_s) {
+TumRgbdLoader::TumRgbdLoader(const std::filesystem::path& dataset_root, double max_time_diff_s) {
   // Standard TUM Freiburg1 RGB-D intrinsics (640x480).
   camera_.fx = 517.3f;
   camera_.fy = 516.5f;

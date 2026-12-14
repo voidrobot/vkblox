@@ -97,8 +97,8 @@ struct Transform {
   static Transform identity() { return Transform{}; }
 
   static Transform from_translation_quaternion(const Vec3f& translation, const Quatf& q_raw) {
-    const float n = std::sqrt(q_raw.x * q_raw.x + q_raw.y * q_raw.y +
-                              q_raw.z * q_raw.z + q_raw.w * q_raw.w);
+    const float n =
+        std::sqrt(q_raw.x * q_raw.x + q_raw.y * q_raw.y + q_raw.z * q_raw.z + q_raw.w * q_raw.w);
     const float inv_n = (n > 0.0f) ? (1.0f / n) : 1.0f;
     const float x = q_raw.x * inv_n;
     const float y = q_raw.y * inv_n;
@@ -143,8 +143,8 @@ inline Index3D position_to_block_index(const Vec3f& pos_m, float voxel_size_m) {
   };
 }
 
-inline Vec3f voxel_origin_position(
-    const Index3D& block_idx, int vx, int vy, int vz, float voxel_size_m) {
+inline Vec3f voxel_origin_position(const Index3D& block_idx, int vx, int vy, int vz,
+                                   float voxel_size_m) {
   return {
       static_cast<float>(block_idx.x * kVoxelsPerSide + vx) * voxel_size_m,
       static_cast<float>(block_idx.y * kVoxelsPerSide + vy) * voxel_size_m,
@@ -152,8 +152,8 @@ inline Vec3f voxel_origin_position(
   };
 }
 
-inline Vec3f voxel_center_position(
-    const Index3D& block_idx, int vx, int vy, int vz, float voxel_size_m) {
+inline Vec3f voxel_center_position(const Index3D& block_idx, int vx, int vy, int vz,
+                                   float voxel_size_m) {
   return {
       (static_cast<float>(block_idx.x * kVoxelsPerSide + vx) + 0.5f) * voxel_size_m,
       (static_cast<float>(block_idx.y * kVoxelsPerSide + vy) + 0.5f) * voxel_size_m,
@@ -167,10 +167,8 @@ constexpr int linear_voxel_index(int vx, int vy, int vz) {
 }
 
 inline uint32_t pack_rgba8(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255u) {
-  return static_cast<uint32_t>(r) |
-         (static_cast<uint32_t>(g) << 8u) |
-         (static_cast<uint32_t>(b) << 16u) |
-         (static_cast<uint32_t>(a) << 24u);
+  return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
+         (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
 }
 
 inline void unpack_rgba8(uint32_t packed, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {

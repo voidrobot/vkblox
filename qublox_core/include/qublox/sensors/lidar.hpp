@@ -26,13 +26,9 @@ struct Lidar {
     return vertical_fov_rad / static_cast<float>(num_elevation_divisions);
   }
 
-  float start_polar_angle_rad() const {
-    return 1.57079632679f - 0.5f * vertical_fov_rad;
-  }
+  float start_polar_angle_rad() const { return 1.57079632679f - 0.5f * vertical_fov_rad; }
 
-  float start_azimuth_angle_rad() const {
-    return 0.0f;
-  }
+  float start_azimuth_angle_rad() const { return 0.0f; }
 
   bool project(const Vec3f& p_C, Vec2f& uv_out, float& range_out) const {
     range_out = p_C.norm();

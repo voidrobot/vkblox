@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <numbers>
 #include <thread>
 #include <vector>
 
@@ -54,9 +55,8 @@ sensor_msgs::msg::CameraInfo make_camera_info(uint32_t w, uint32_t h, const std:
   info.header.frame_id = frame;
   info.width = w;
   info.height = h;
-  info.k = {60.0, 0.0, static_cast<double>(w) * 0.5,
-            0.0, 60.0, static_cast<double>(h) * 0.5,
-            0.0, 0.0, 1.0};
+  info.k = {60.0, 0.0, static_cast<double>(w) * 0.5, 0.0, 60.0, static_cast<double>(h) * 0.5, 0.0,
+            0.0,  1.0};
   return info;
 }
 
@@ -145,7 +145,8 @@ sensor_msgs::msg::PointCloud2 make_lidar_ring(const std::string& frame, const rc
   }
   pc.data.resize(pc.row_step);
   for (uint32_t i = 0; i < pc.width; ++i) {
-    const float az = (2.0f * 3.14159265f * static_cast<float>(i)) / static_cast<float>(pc.width);
+    const float az =
+        (2.0f * std::numbers::pi_v<float> * static_cast<float>(i)) / static_cast<float>(pc.width);
     const float xyz[3] = {radius_m * std::cos(az), radius_m * std::sin(az), 0.1f};
     std::memcpy(pc.data.data() + i * 12u, xyz, 12u);
   }
@@ -174,7 +175,8 @@ TEST_F(QubloxNodeFixture, StrictTimestampTfNoFallbackAndStaticIntegration) {
   auto harness = std::make_shared<rclcpp::Node>("test_qublox_static_harness");
 
   auto pub_tf = harness->create_publisher<tf2_msgs::msg::TFMessage>("/tf", 10);
-  auto pub_info = harness->create_publisher<sensor_msgs::msg::CameraInfo>("camera_0/depth/camera_info", 10);
+  auto pub_info =
+      harness->create_publisher<sensor_msgs::msg::CameraInfo>("camera_0/depth/camera_info", 10);
   auto pub_depth = harness->create_publisher<sensor_msgs::msg::Image>("camera_0/depth/image", 10);
   auto pub_color = harness->create_publisher<sensor_msgs::msg::Image>("camera_0/color/image", 10);
 
@@ -198,8 +200,7 @@ TEST_F(QubloxNodeFixture, StrictTimestampTfNoFallbackAndStaticIntegration) {
         slice_count.fetch_add(1);
       });
   auto sub_mesh = harness->create_subscription<qublox_msgs::msg::Mesh>(
-      "/qublox_node/mesh", 10,
-      [&](const qublox_msgs::msg::Mesh::ConstSharedPtr& msg) {
+      "/qublox_node/mesh", 10, [&](const qublox_msgs::msg::Mesh::ConstSharedPtr& msg) {
         {
           std::lock_guard<std::mutex> lk(rx_mutex);
           last_mesh = *msg;
@@ -211,7 +212,9 @@ TEST_F(QubloxNodeFixture, StrictTimestampTfNoFallbackAndStaticIntegration) {
       [&](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr&) { grid_count.fetch_add(1); });
   auto sub_color_layer = harness->create_subscription<qublox_msgs::msg::VoxelBlockLayer>(
       "/qublox_node/color_layer", 10,
-      [&](const qublox_msgs::msg::VoxelBlockLayer::ConstSharedPtr&) { color_layer_count.fetch_add(1); });
+      [&](const qublox_msgs::msg::VoxelBlockLayer::ConstSharedPtr&) {
+        color_layer_count.fetch_add(1);
+      });
   auto sub_bounds = harness->create_subscription<visualization_msgs::msg::Marker>(
       "/qublox_node/esdf_slice_bounds", 10,
       [&](const visualization_msgs::msg::Marker::ConstSharedPtr&) { bounds_count.fetch_add(1); });
@@ -228,7 +231,8 @@ TEST_F(QubloxNodeFixture, StrictTimestampTfNoFallbackAndStaticIntegration) {
     std::thread& t;
     ~SpinGuard() {
       e.cancel();
-      if (t.joinable()) t.join();
+      if (t.joinable())
+        t.join();
     }
   } guard{exec, spin_thread};
 
@@ -241,7 +245,8 @@ TEST_F(QubloxNodeFixture, StrictTimestampTfNoFallbackAndStaticIntegration) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 
-  // 1) Publish an older TF (t_frame - 5s) and depth/color at t_frame -> strict TF lookup must NOT fallback!
+  // 1) Publish an older TF (t_frame - 5s) and depth/color at t_frame -> strict TF lookup must NOT
+  // fallback!
   const rclcpp::Time t_frame = qnode->get_clock()->now();
   const rclcpp::Time t_old = t_frame - rclcpp::Duration::from_seconds(5.0);
   pub_tf->publish(make_tf("odom", "cam0", t_old));
@@ -250,7 +255,8 @@ TEST_F(QubloxNodeFixture, StrictTimestampTfNoFallbackAndStaticIntegration) {
   pub_color->publish(make_color_image(64, 48, 200, 100, 50, "cam0", t_frame));
 
   std::this_thread::sleep_for(std::chrono::milliseconds(180));
-  EXPECT_EQ(slice_count.load(), 0) << "Depth must NOT integrate via TimePointZero fallback without exact TF";
+  EXPECT_EQ(slice_count.load(), 0)
+      << "Depth must NOT integrate via TimePointZero fallback without exact TF";
   EXPECT_EQ(mesh_count.load(), 0) << "Mesh must NOT publish before any valid TF-matched frame";
 
   // 2) Now publish exact-timestamp TF for t_frame (camera pitched horizontal: +Z -> world +Y)
@@ -341,7 +347,8 @@ TEST_F(QubloxNodeFixture, DynamicModeMultiCameraAndLidarIntegration) {
 
   auto pub_tf = harness->create_publisher<tf2_msgs::msg::TFMessage>("/tf", 10);
   auto pub_lidar = harness->create_publisher<sensor_msgs::msg::PointCloud2>("pointcloud", 10);
-  auto pub_info0 = harness->create_publisher<sensor_msgs::msg::CameraInfo>("camera_0/depth/camera_info", 10);
+  auto pub_info0 =
+      harness->create_publisher<sensor_msgs::msg::CameraInfo>("camera_0/depth/camera_info", 10);
   auto pub_depth0 = harness->create_publisher<sensor_msgs::msg::Image>("camera_0/depth/image", 10);
   auto pub_mask0 = harness->create_publisher<sensor_msgs::msg::Image>("camera_0/mask/image", 10);
   auto pub_color0 = harness->create_publisher<sensor_msgs::msg::Image>("camera_0/color/image", 10);
@@ -355,16 +362,22 @@ TEST_F(QubloxNodeFixture, DynamicModeMultiCameraAndLidarIntegration) {
 
   auto sub_combined = harness->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
       "/qublox_node/combined_map_slice", 10,
-      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) { combined_slice_count.fetch_add(1); });
+      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) {
+        combined_slice_count.fetch_add(1);
+      });
   auto sub_dyn_slice = harness->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
       "/qublox_node/dynamic_map_slice", 10,
-      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) { dyn_slice_count.fetch_add(1); });
+      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) {
+        dyn_slice_count.fetch_add(1);
+      });
   auto sub_dyn_ov = harness->create_subscription<sensor_msgs::msg::Image>(
       "/qublox_node/dynamic_depth_frame_overlay", 10,
       [&](const sensor_msgs::msg::Image::ConstSharedPtr&) { dyn_overlay_count.fetch_add(1); });
   auto sub_dyn_cov = harness->create_subscription<sensor_msgs::msg::Image>(
       "/qublox_node/dynamic_color_frame_overlay", 10,
-      [&](const sensor_msgs::msg::Image::ConstSharedPtr&) { dyn_color_overlay_count.fetch_add(1); });
+      [&](const sensor_msgs::msg::Image::ConstSharedPtr&) {
+        dyn_color_overlay_count.fetch_add(1);
+      });
   auto sub_dyn_pts = harness->create_subscription<sensor_msgs::msg::PointCloud2>(
       "/qublox_node/dynamic_points", 10,
       [&](const sensor_msgs::msg::PointCloud2::ConstSharedPtr&) { dyn_points_count.fetch_add(1); });
@@ -381,7 +394,8 @@ TEST_F(QubloxNodeFixture, DynamicModeMultiCameraAndLidarIntegration) {
     std::thread& t;
     ~SpinGuard() {
       e.cancel();
-      if (t.joinable()) t.join();
+      if (t.joinable())
+        t.join();
     }
   } guard{exec, spin_thread};
 
@@ -434,7 +448,8 @@ TEST_F(QubloxNodeFixture, Esdf3dModeAndSavePlyService) {
   auto harness = std::make_shared<rclcpp::Node>("test_qublox_3d_harness");
 
   auto pub_tf = harness->create_publisher<tf2_msgs::msg::TFMessage>("/tf", 10);
-  auto pub_info = harness->create_publisher<sensor_msgs::msg::CameraInfo>("camera_0/depth/camera_info", 10);
+  auto pub_info =
+      harness->create_publisher<sensor_msgs::msg::CameraInfo>("camera_0/depth/camera_info", 10);
   auto pub_depth = harness->create_publisher<sensor_msgs::msg::Image>("camera_0/depth/image", 10);
   auto srv_client = harness->create_client<qublox_msgs::srv::FilePath>("/qublox_node/save_ply");
 
@@ -448,10 +463,14 @@ TEST_F(QubloxNodeFixture, Esdf3dModeAndSavePlyService) {
 
   auto sub_static = harness->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
       "/qublox_node/static_map_slice", 10,
-      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) { static_slice_count.fetch_add(1); });
+      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) {
+        static_slice_count.fetch_add(1);
+      });
   auto sub_combined = harness->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
       "/qublox_node/combined_map_slice", 10,
-      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) { combined_slice_count.fetch_add(1); });
+      [&](const qublox_msgs::msg::DistanceMapSlice::ConstSharedPtr&) {
+        combined_slice_count.fetch_add(1);
+      });
   auto sub_grid = harness->create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/qublox_node/esdf_map_grid", 10,
       [&](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr&) { esdf_grid_count.fetch_add(1); });
@@ -460,13 +479,19 @@ TEST_F(QubloxNodeFixture, Esdf3dModeAndSavePlyService) {
       [&](const sensor_msgs::msg::PointCloud2::ConstSharedPtr&) { static_pc_count.fetch_add(1); });
   auto sub_cpc = harness->create_subscription<sensor_msgs::msg::PointCloud2>(
       "/qublox_node/combined_esdf_pointcloud", 10,
-      [&](const sensor_msgs::msg::PointCloud2::ConstSharedPtr&) { combined_pc_count.fetch_add(1); });
+      [&](const sensor_msgs::msg::PointCloud2::ConstSharedPtr&) {
+        combined_pc_count.fetch_add(1);
+      });
   auto sub_dlayer = harness->create_subscription<qublox_msgs::msg::VoxelBlockLayer>(
       "/qublox_node/dynamic_occupancy_layer", 10,
-      [&](const qublox_msgs::msg::VoxelBlockLayer::ConstSharedPtr&) { dyn_layer_count.fetch_add(1); });
+      [&](const qublox_msgs::msg::VoxelBlockLayer::ConstSharedPtr&) {
+        dyn_layer_count.fetch_add(1);
+      });
   auto sub_cgrid = harness->create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/qublox_node/combined_occupancy_grid", 10,
-      [&](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr&) { combined_grid_count.fetch_add(1); });
+      [&](const nav_msgs::msg::OccupancyGrid::ConstSharedPtr&) {
+        combined_grid_count.fetch_add(1);
+      });
 
   rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 2);
   exec.add_node(qnode);
@@ -477,7 +502,8 @@ TEST_F(QubloxNodeFixture, Esdf3dModeAndSavePlyService) {
     std::thread& t;
     ~SpinGuard() {
       e.cancel();
-      if (t.joinable()) t.join();
+      if (t.joinable())
+        t.join();
     }
   } guard{exec, spin_thread};
 

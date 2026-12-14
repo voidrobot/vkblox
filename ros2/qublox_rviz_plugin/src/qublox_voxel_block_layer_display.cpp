@@ -12,13 +12,12 @@ namespace qublox::rviz {
 
 QubloxVoxelBlockLayerDisplay::QubloxVoxelBlockLayerDisplay() {
   cut_ceiling_property_ = new rviz_common::properties::BoolProperty(
-      "Cut Ceiling", false,
-      "Hide voxels above Ceiling Height.",
-      this, SLOT(updateCeilingOptions()));
+      "Cut Ceiling", false, "Hide voxels above Ceiling Height.", this,
+      SLOT(updateCeilingOptions()));
   ceiling_height_property_ = new rviz_common::properties::FloatProperty(
       "Ceiling Height", 1.5f,
-      "Maximum Z height (m) of rendered voxels when Cut Ceiling is enabled.",
-      this, SLOT(updateCeilingOptions()));
+      "Maximum Z height (m) of rendered voxels when Cut Ceiling is enabled.", this,
+      SLOT(updateCeilingOptions()));
 }
 
 QubloxVoxelBlockLayerDisplay::~QubloxVoxelBlockLayerDisplay() {
@@ -93,8 +92,8 @@ void QubloxVoxelBlockLayerDisplay::processMessage(
     qublox_msgs::msg::VoxelBlockLayer::ConstSharedPtr msg) {
   Ogre::Vector3 position;
   Ogre::Quaternion orientation;
-  if (!context_->getFrameManager()->getTransform(
-          msg->header.frame_id, msg->header.stamp, position, orientation)) {
+  if (!context_->getFrameManager()->getTransform(msg->header.frame_id, msg->header.stamp, position,
+                                                 orientation)) {
     return;
   }
 
@@ -109,7 +108,7 @@ void QubloxVoxelBlockLayerDisplay::processMessage(
   const size_t nblocks = msg->blocks.size();
   const bool has_indices = (msg->block_indices.size() == nblocks);
   for (size_t i = 0; i < nblocks; ++i) {
-    uint64_t key = static_cast<uint64_t>(i);
+    auto key = static_cast<uint64_t>(i);
     if (has_indices) {
       const auto& idx = msg->block_indices[i];
       key = (static_cast<uint64_t>(static_cast<uint32_t>(idx.x + 1048576)) << 42u) |

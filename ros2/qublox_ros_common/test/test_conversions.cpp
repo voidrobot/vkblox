@@ -241,8 +241,8 @@ TEST(QubloxConversions, BinaryOccupancyPointCloudAndVoxelBlocks) {
   slice.width = 4;
   slice.height = 1;
   slice.distances = {-0.05f, 0.0f, 0.25f, qublox::kEsdfUnknownDistanceOptimistic};
-  const auto grid = qublox::ros::slice_to_occupancy_grid(
-      slice, hdr, 0.25f, 1.0f, qublox::kEsdfUnknownDistanceOptimistic);
+  const auto grid = qublox::ros::slice_to_occupancy_grid(slice, hdr, 0.25f, 1.0f,
+                                                         qublox::kEsdfUnknownDistanceOptimistic);
   ASSERT_EQ(grid.data.size(), 4u);
   EXPECT_DOUBLE_EQ(grid.info.origin.position.z, 0.0);
   EXPECT_EQ(grid.data[0], 100);
@@ -275,7 +275,8 @@ TEST(QubloxConversions, BinaryOccupancyPointCloudAndVoxelBlocks) {
   EXPECT_FLOAT_EQ(pts[0].z, 0.5f);
 
   // 3. dynamic_voxels_to_layer groups points by 0.4m block Index3D and sets layer_type == 2
-  const std::vector<qublox::Vec3f> dyn_pts = {{0.1f, 0.1f, 0.1f}, {0.2f, 0.2f, 0.2f}, {1.0f, 0.1f, 0.1f}};
+  const std::vector<qublox::Vec3f> dyn_pts = {
+      {0.1f, 0.1f, 0.1f}, {0.2f, 0.2f, 0.2f}, {1.0f, 0.1f, 0.1f}};
   const auto layer = qublox::ros::dynamic_voxels_to_layer(dyn_pts, 0.05f, 0.4f, hdr);
   EXPECT_EQ(layer.layer_type, 2);
   EXPECT_EQ(layer.block_indices.size(), 2u);
@@ -306,8 +307,8 @@ TEST(QubloxConversions, PointCloudsOverlaysAndVoxelLayers) {
   slice.width = 2;
   slice.height = 2;
   slice.distances = {0.0f, qublox::kEsdfUnknownDistanceOptimistic, 0.75f, -0.1f};
-  const auto spc = qublox::ros::slice_to_pointcloud2(
-      slice, hdr, 0.25f, qublox::kEsdfUnknownDistanceOptimistic);
+  const auto spc =
+      qublox::ros::slice_to_pointcloud2(slice, hdr, 0.25f, qublox::kEsdfUnknownDistanceOptimistic);
   EXPECT_EQ(spc.width, 3u);
   EXPECT_EQ(spc.height, 1u);
   EXPECT_EQ(spc.fields.size(), 4u);
@@ -323,15 +324,15 @@ TEST(QubloxConversions, PointCloudsOverlaysAndVoxelLayers) {
 
   // 2. depth_to_pointcloud2 with valid, out-of-range, NaN, and mask filtering
   qublox::DepthImage depth(4, 2, 2.0f);
-  depth.at(0, 0) = 0.05f;                                      // below min_depth (0.1)
-  depth.at(1, 0) = 10.0f;                                      // above max_depth (5.0)
-  depth.at(2, 0) = std::numeric_limits<float>::quiet_NaN();    // NaN
+  depth.at(0, 0) = 0.05f;                                    // below min_depth (0.1)
+  depth.at(1, 0) = 10.0f;                                    // above max_depth (5.0)
+  depth.at(2, 0) = std::numeric_limits<float>::quiet_NaN();  // NaN
   qublox::MaskImage mask(4, 2, 0u);
   mask.at(3, 0) = 255u;
   mask.at(1, 1) = 255u;
   qublox::Camera cam{100.0f, 100.0f, 2.0f, 1.0f, 4, 2};
-  const auto pc_all = qublox::ros::depth_to_pointcloud2(
-      depth, cam, qublox::Transform::identity(), hdr, 0.1f, 5.0f, 1u, &mask, false);
+  const auto pc_all = qublox::ros::depth_to_pointcloud2(depth, cam, qublox::Transform::identity(),
+                                                        hdr, 0.1f, 5.0f, 1u, &mask, false);
   EXPECT_EQ(pc_all.width, 5u);
   const auto pc_masked = qublox::ros::depth_to_pointcloud2(
       depth, cam, qublox::Transform::identity(), hdr, 0.1f, 5.0f, 1u, &mask, true);
@@ -373,11 +374,13 @@ TEST(QubloxConversions, PointCloudsOverlaysAndVoxelLayers) {
   EXPECT_NEAR(vtsdf.blocks[0].colors[0].g, 0.8f, 1e-3f);
   EXPECT_NEAR(vtsdf.blocks[0].colors[0].b, 0.9f, 1e-3f);
 
-  // 5. slice_bounds_to_marker (upstream nvblox TRIANGLE_LIST: 2 planes = 12 vertices) & dynamic_points_to_esdf_pointcloud2
+  // 5. slice_bounds_to_marker (upstream nvblox TRIANGLE_LIST: 2 planes = 12 vertices) &
+  // dynamic_points_to_esdf_pointcloud2
   const auto bmk = qublox::ros::slice_bounds_to_marker(slice, 0.0f, 1.0f, hdr);
   EXPECT_EQ(bmk.type, visualization_msgs::msg::Marker::TRIANGLE_LIST);
   EXPECT_EQ(bmk.points.size(), 12u);
-  const auto dpc = qublox::ros::dynamic_points_to_esdf_pointcloud2({{1.0f, 2.0f, 0.5f}}, hdr, 0.09f);
+  const auto dpc =
+      qublox::ros::dynamic_points_to_esdf_pointcloud2({{1.0f, 2.0f, 0.5f}}, hdr, 0.09f);
   EXPECT_EQ(dpc.width, 1u);
 }
 

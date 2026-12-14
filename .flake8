@@ -1,0 +1,12 @@
+[flake8]
+max-line-length = 100
+indent-size = 4
+inline-quotes = double
+import-order-style = pep8
+extend-ignore = E203, W503, D
+exclude =
+    .git,
+    __pycache__,
+    build,
+    install,
+    log

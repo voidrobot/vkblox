@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <tf2_ros/buffer.h>
 #include <nav2_costmap_2d/cost_values.hpp>
 #include <nav2_costmap_2d/costmap_2d.hpp>
 #include <nav2_costmap_2d/layered_costmap.hpp>
@@ -10,7 +11,6 @@
 #include <qublox_nav2/qublox_costmap_layer.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
-#include <tf2_ros/buffer.h>
 
 #include <chrono>
 #include <cmath>
@@ -43,7 +43,8 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
   ASSERT_TRUE(layer->isClearable());
   layer->initialize(&layered, "qublox_layer", &tf_buffer, node, nullptr);
 
-  // Publish a 4x4 slice covering [1.0, 3.0) x [1.0, 3.0) at 0.5m resolution (non-zero origin kills - vs +).
+  // Publish a 4x4 slice covering [1.0, 3.0) x [1.0, 3.0) at 0.5m resolution (non-zero origin kills
+  // - vs +).
   auto pub = node->create_publisher<qublox_msgs::msg::DistanceMapSlice>(
       "/qublox_node/combined_map_slice", rclcpp::QoS(1));
   pub->on_activate();
@@ -81,7 +82,8 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
     pub->publish(slice);
     exec.spin_some(std::chrono::milliseconds(10));
     layer->updateBounds(0.0, 0.0, 0.0, &min_x, &min_y, &max_x, &max_y);
-    if (min_x < 1e5) break;
+    if (min_x < 1e5)
+      break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 
@@ -135,7 +137,8 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
     exec.spin_some(std::chrono::milliseconds(10));
     rmin_x = 10.0;
     layer->updateBounds(0.0, 0.0, 0.0, &rmin_x, &rmin_y, &rmax_x, &rmax_y);
-    if (rmin_x < 5.0) break;
+    if (rmin_x < 5.0)
+      break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   nav2_costmap_2d::Costmap2D guard_master(10, 10, 0.5, 0.0, 0.0, nav2_costmap_2d::NO_INFORMATION);
@@ -180,7 +183,8 @@ TEST_F(CostmapLayerFixture, NonBinaryLinearInterpolationAndNonIdentityTf) {
       "/qublox_node/combined_map_slice", rclcpp::QoS(1));
   pub->on_activate();
 
-  // 5x1 slice in "map" frame at origin (0.0, 0.0) -> in "odom" frame covers x in [1.0, 3.5), y in [0.5, 1.0)
+  // 5x1 slice in "map" frame at origin (0.0, 0.0) -> in "odom" frame covers x in [1.0, 3.5), y in
+  // [0.5, 1.0)
   qublox_msgs::msg::DistanceMapSlice slice;
   slice.header.frame_id = "map";
   slice.resolution = 0.5f;
@@ -198,7 +202,8 @@ TEST_F(CostmapLayerFixture, NonBinaryLinearInterpolationAndNonIdentityTf) {
     pub->publish(slice);
     exec.spin_some(std::chrono::milliseconds(10));
     layer->updateBounds(0.0, 0.0, 0.0, &min_x, &min_y, &max_x, &max_y);
-    if (min_x < 1e5) break;
+    if (min_x < 1e5)
+      break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   ASSERT_NEAR(min_x, 1.0, 1e-4);
@@ -212,9 +217,11 @@ TEST_F(CostmapLayerFixture, NonBinaryLinearInterpolationAndNonIdentityTf) {
 
   // cell (2,1) -> slice (0,0) dist=0.0 -> LETHAL_OBSTACLE (254)
   EXPECT_EQ(master.getCost(2, 1), nav2_costmap_2d::LETHAL_OBSTACLE);
-  // cell (3,1) -> slice (1,0) dist=0.1 < inflation_distance(0.2) -> INSCRIBED_INFLATED_OBSTACLE (253)
+  // cell (3,1) -> slice (1,0) dist=0.1 < inflation_distance(0.2) -> INSCRIBED_INFLATED_OBSTACLE
+  // (253)
   EXPECT_EQ(master.getCost(3, 1), nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
-  // cell (4,1) -> slice (2,0) dist=0.3 in [0.2, 0.6) -> asymmetric linear (1 - (0.3-0.2)/0.4) * 252 = 189
+  // cell (4,1) -> slice (2,0) dist=0.3 in [0.2, 0.6) -> asymmetric linear (1 - (0.3-0.2)/0.4) * 252
+  // = 189
   EXPECT_NEAR(static_cast<int>(master.getCost(4, 1)), 189, 2);
   // cell (5,1) -> slice (3,0) dist=0.7 >= 0.6 -> FREE_SPACE (0)
   EXPECT_EQ(master.getCost(5, 1), nav2_costmap_2d::FREE_SPACE);

@@ -14,8 +14,8 @@ int main() {
     opts.enable_validation = true;
     qublox::vk::VulkanContext ctx(opts);
 
-    std::cout << "[test_vk_smoke] Active device: " << ctx.device_info().device_name
-              << " (" << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
+    std::cout << "[test_vk_smoke] Active device: " << ctx.device_info().device_name << " ("
+              << qublox::vk::device_type_to_string(ctx.device_info().device_type) << ")"
               << ", validation=" << (ctx.validation_enabled() ? "ON" : "OFF") << "\n";
 
     // 1. SSBO copy smoke test (1 MiB = 65,536 uvec4)
@@ -32,9 +32,7 @@ int main() {
       std::memset(dst.mapped, 0, kBytes);
 
       auto pipe = ctx.create_compute_pipeline(
-          qublox::vk::resolve_shader_path("benchmarks/ssbo_copy.comp.spv"),
-          2,
-          sizeof(uint32_t));
+          qublox::vk::resolve_shader_path("benchmarks/ssbo_copy.comp.spv"), 2, sizeof(uint32_t));
       ctx.dispatch_sync(pipe, {&src, &dst}, &kNumVec4, sizeof(kNumVec4), (kNumVec4 + 255u) / 256u);
 
       const auto* d = static_cast<const uint32_t*>(dst.mapped);
@@ -65,8 +63,7 @@ int main() {
       std::memset(stats.mapped, 0, stats.size);
 
       auto pipe = ctx.create_compute_pipeline(
-          qublox::vk::resolve_shader_path("benchmarks/atomic_cas.comp.spv"),
-          2,
+          qublox::vk::resolve_shader_path("benchmarks/atomic_cas.comp.spv"), 2,
           sizeof(PushConstants));
       ctx.dispatch_sync(pipe, {&table, &stats}, &pc, sizeof(pc), (pc.num_threads + 255u) / 256u);
 
@@ -78,8 +75,8 @@ int main() {
       }
       const uint64_t expected = static_cast<uint64_t>(pc.num_threads) * pc.iterations;
       if (st[0] != expected || sum != expected) {
-        std::cerr << "[FAIL] atomic_cas expected=" << expected
-                  << " completed=" << st[0] << " sum=" << sum << "\n";
+        std::cerr << "[FAIL] atomic_cas expected=" << expected << " completed=" << st[0]
+                  << " sum=" << sum << "\n";
         return 1;
       }
 

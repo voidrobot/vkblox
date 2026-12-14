@@ -48,8 +48,8 @@ struct Camera {
     const float inv_z = 1.0f / p_C.z;
     uv_out.x = fx * p_C.x * inv_z + cx;
     uv_out.y = fy * p_C.y * inv_z + cy;
-    return uv_out.x >= 0.0f && uv_out.x < static_cast<float>(width) &&
-           uv_out.y >= 0.0f && uv_out.y < static_cast<float>(height);
+    return uv_out.x >= 0.0f && uv_out.x < static_cast<float>(width) && uv_out.y >= 0.0f &&
+           uv_out.y < static_cast<float>(height);
   }
 
   Vec3f unproject(float u, float v, float depth_m) const {
@@ -60,10 +60,9 @@ struct Camera {
     };
   }
 
-  Aabb compute_frustum_aabb(
-      const Transform& T_L_C, float min_depth_m, float max_depth_m) const {
-    const float w = static_cast<float>(width);
-    const float h = static_cast<float>(height);
+  Aabb compute_frustum_aabb(const Transform& T_L_C, float min_depth_m, float max_depth_m) const {
+    const auto w = static_cast<float>(width);
+    const auto h = static_cast<float>(height);
     const std::array<Vec2f, 4> corners = {
         Vec2f{0.0f, 0.0f},
         Vec2f{w, 0.0f},

@@ -20,13 +20,9 @@ namespace {
 
 // Ray-box intersection depth inside a 6m x 6m x 3m indoor room [-3,3] x [-3,3] x [0,3]
 // to generate realistic 640x480 depth maps that allocate ~1000-2000 active blocks.
-void render_room_frame(
-    const qublox::Camera& cam,
-    const qublox::Transform& T_L_C,
-    float dyn_angle,
-    qublox::DepthImage& depth,
-    qublox::ColorImage& color,
-    qublox::MaskImage& mask) {
+void render_room_frame(const qublox::Camera& cam, const qublox::Transform& T_L_C, float dyn_angle,
+                       qublox::DepthImage& depth, qublox::ColorImage& color,
+                       qublox::MaskImage& mask) {
   const qublox::Vec3f orig = T_L_C.t;
   const qublox::Vec3f dyn_center{1.4f * std::cos(dyn_angle), 1.4f * std::sin(dyn_angle), 1.1f};
   constexpr float kDynRadiusSq = 0.35f * 0.35f;
@@ -41,7 +37,8 @@ void render_room_frame(
       auto check_plane = [&](float o, float d, float plane) {
         if (std::abs(d) > 1e-6f) {
           const float t = (plane - o) / d;
-          if (t > 0.2f && t < t_min) t_min = t;
+          if (t > 0.2f && t < t_min)
+            t_min = t;
         }
       };
       check_plane(orig.x, dir_l.x, -3.0f);
@@ -68,21 +65,23 @@ void render_room_frame(
 
       depth.at(u, v) = t_min;
       mask.at(u, v) = is_dyn;
-      color.at(u, v) = is_dyn ? qublox::pack_rgba8(220, 60, 60, 255)
-                              : qublox::pack_rgba8(140, 170, 200, 255);
+      color.at(u, v) =
+          is_dyn ? qublox::pack_rgba8(220, 60, 60, 255) : qublox::pack_rgba8(140, 170, 200, 255);
     }
   }
 }
 
 double median(std::vector<double> v) {
-  if (v.empty()) return 0.0;
+  if (v.empty())
+    return 0.0;
   std::sort(v.begin(), v.end());
   const size_t n = v.size();
   return (n % 2 == 1) ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
 }
 
 double mean(const std::vector<double>& v) {
-  if (v.empty()) return 0.0;
+  if (v.empty())
+    return 0.0;
   return std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size());
 }
 
@@ -125,7 +124,8 @@ int main(int argc, char** argv) {
     ecfg.slice_min_z_m = 0.1f;
     ecfg.slice_max_z_m = 1.5f;
 
-    // Pre-generate 36 keyframes (every 10 degrees around the room) to exclude CPU raytracing from timing.
+    // Pre-generate 36 keyframes (every 10 degrees around the room) to exclude CPU raytracing from
+    // timing.
     constexpr int kKeyframes = 36;
     std::vector<qublox::DepthImage> depths(kKeyframes, qublox::DepthImage(640, 480));
     std::vector<qublox::ColorImage> colors(kKeyframes, qublox::ColorImage(640, 480));
@@ -136,10 +136,17 @@ int main(int argc, char** argv) {
       const float yaw = static_cast<float>(i) * (6.2831853f / static_cast<float>(kKeyframes));
       qublox::Transform tf{};
       // Camera looks along +Z in camera frame; rotate camera around world Z axis (yaw).
-      // Forward (cam +Z) = (cos yaw, sin yaw, 0), Right (cam +X) = (sin yaw, -cos yaw, 0), Down (cam +Y) = (0,0,-1)
-      tf.R.m[0][0] = std::sin(yaw);  tf.R.m[0][1] = 0.0f;  tf.R.m[0][2] = std::cos(yaw);
-      tf.R.m[1][0] = -std::cos(yaw); tf.R.m[1][1] = 0.0f;  tf.R.m[1][2] = std::sin(yaw);
-      tf.R.m[2][0] = 0.0f;           tf.R.m[2][1] = -1.0f; tf.R.m[2][2] = 0.0f;
+      // Forward (cam +Z) = (cos yaw, sin yaw, 0), Right (cam +X) = (sin yaw, -cos yaw, 0), Down
+      // (cam +Y) = (0,0,-1)
+      tf.R.m[0][0] = std::sin(yaw);
+      tf.R.m[0][1] = 0.0f;
+      tf.R.m[0][2] = std::cos(yaw);
+      tf.R.m[1][0] = -std::cos(yaw);
+      tf.R.m[1][1] = 0.0f;
+      tf.R.m[1][2] = std::sin(yaw);
+      tf.R.m[2][0] = 0.0f;
+      tf.R.m[2][1] = -1.0f;
+      tf.R.m[2][2] = 0.0f;
       tf.t = {0.3f * std::cos(yaw), 0.3f * std::sin(yaw), 1.2f};
       poses[i] = tf;
       render_room_frame(cam, tf, yaw * 1.5f, depths[i], colors[i], masks[i]);
@@ -182,7 +189,8 @@ int main(int argc, char** argv) {
       tsdf_gpu_ms.push_back(st.raycast_ms + st.compact_ms + st.tsdf_ms);
 
       const auto t2 = std::chrono::steady_clock::now();
-      const double c_gpu = mapper.integrate_color(colors[idx], depths[idx], cam, poses[idx], &masks[idx]);
+      const double c_gpu =
+          mapper.integrate_color(colors[idx], depths[idx], cam, poses[idx], &masks[idx]);
       const auto t3 = std::chrono::steady_clock::now();
       color_wall_ms.push_back(std::chrono::duration<double, std::milli>(t3 - t2).count());
       color_gpu_ms.push_back(c_gpu);
@@ -216,30 +224,35 @@ int main(int argc, char** argv) {
       }
     }
     const auto t_total1 = std::chrono::steady_clock::now();
-    const double total_wall_ms = std::chrono::duration<double, std::milli>(t_total1 - t_total0).count();
+    const double total_wall_ms =
+        std::chrono::duration<double, std::milli>(t_total1 - t_total0).count();
     const double avg_e2e_ms = total_wall_ms / static_cast<double>(kMeasureFrames);
 
     std::cout << std::fixed << std::setprecision(2);
     std::cout << "\n--- Per-Stage Latency (median / mean ms) ---\n";
-    std::cout << "  TSDF Depth (every frame)  : Wall=" << median(tsdf_wall_ms) << " / " << mean(tsdf_wall_ms)
-              << " ms | GPU=" << median(tsdf_gpu_ms) << " ms\n";
-    std::cout << "  Color      (every frame)  : Wall=" << median(color_wall_ms) << " / " << mean(color_wall_ms)
-              << " ms | GPU=" << median(color_gpu_ms) << " ms\n";
-    std::cout << "  Dyn Occ+Decay (every fr)  : Wall=" << median(dyn_wall_ms) << " / " << mean(dyn_wall_ms) << " ms\n";
-    std::cout << "  ESDF 3D+2D (every 3 fr)   : Wall=" << median(esdf_wall_ms) << " / " << mean(esdf_wall_ms)
-              << " ms | GPU=" << median(esdf_gpu_ms) << " ms (iters=" << last_esdf_iters << ")\n";
-    std::cout << "  Mesh MC    (every 10 fr)  : Wall=" << median(mesh_wall_ms) << " / " << mean(mesh_wall_ms)
-              << " ms | GPU=" << median(mesh_gpu_ms) << " ms (tris=" << last_mesh_tris << ")\n";
+    std::cout << "  TSDF Depth (every frame)  : Wall=" << median(tsdf_wall_ms) << " / "
+              << mean(tsdf_wall_ms) << " ms | GPU=" << median(tsdf_gpu_ms) << " ms\n";
+    std::cout << "  Color      (every frame)  : Wall=" << median(color_wall_ms) << " / "
+              << mean(color_wall_ms) << " ms | GPU=" << median(color_gpu_ms) << " ms\n";
+    std::cout << "  Dyn Occ+Decay (every fr)  : Wall=" << median(dyn_wall_ms) << " / "
+              << mean(dyn_wall_ms) << " ms\n";
+    std::cout << "  ESDF 3D+2D (every 3 fr)   : Wall=" << median(esdf_wall_ms) << " / "
+              << mean(esdf_wall_ms) << " ms | GPU=" << median(esdf_gpu_ms)
+              << " ms (iters=" << last_esdf_iters << ")\n";
+    std::cout << "  Mesh MC    (every 10 fr)  : Wall=" << median(mesh_wall_ms) << " / "
+              << mean(mesh_wall_ms) << " ms | GPU=" << median(mesh_gpu_ms)
+              << " ms (tris=" << last_mesh_tris << ")\n";
     std::cout << "\n--- Combined Pipeline Throughput (Decoupled Rates) ---\n";
     std::cout << "  Total 90 frames wall-clock: " << total_wall_ms << " ms\n";
-    std::cout << "  Effective frame time      : " << avg_e2e_ms << " ms (" << (1000.0 / avg_e2e_ms) << " FPS)\n";
+    std::cout << "  Effective frame time      : " << avg_e2e_ms << " ms (" << (1000.0 / avg_e2e_ms)
+              << " FPS)\n";
 
     if (soak_seconds > 0) {
       auto read_vm_rss_mib = []() -> double {
         std::ifstream f("/proc/self/status");
         std::string line;
         while (std::getline(f, line)) {
-          if (line.rfind("VmRSS:", 0) == 0) {
+          if (line.starts_with("VmRSS:")) {
             size_t kb = 0;
             std::sscanf(line.c_str(), "VmRSS: %zu kB", &kb);
             return static_cast<double>(kb) / 1024.0;
@@ -279,22 +292,22 @@ int main(int argc, char** argv) {
         ++total_frames;
         ++win_frames;
 
-        const double win_s = std::chrono::duration<double>(
-            std::chrono::steady_clock::now() - t_win).count();
+        const double win_s =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - t_win).count();
         if (win_s >= 10.0) {
           const double rss = read_vm_rss_mib();
           min_rss = std::min(min_rss, rss);
           max_rss = std::max(max_rss, rss);
-          std::cout << "  t=" << std::setw(5) << elapsed_s << "s | win_fps="
-                    << (static_cast<double>(win_frames) / win_s)
-                    << " | active_blocks=" << mapper.active_block_count()
-                    << " | VmRSS=" << rss << " MiB | evicted=" << total_evicted << "\n";
+          std::cout << "  t=" << std::setw(5) << elapsed_s
+                    << "s | win_fps=" << (static_cast<double>(win_frames) / win_s)
+                    << " | active_blocks=" << mapper.active_block_count() << " | VmRSS=" << rss
+                    << " MiB | evicted=" << total_evicted << "\n";
           win_frames = 0;
           t_win = std::chrono::steady_clock::now();
         }
       }
-      const double final_s = std::chrono::duration<double>(
-          std::chrono::steady_clock::now() - t_soak_start).count();
+      const double final_s =
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t_soak_start).count();
       const double final_rss = read_vm_rss_mib();
       max_rss = std::max(max_rss, final_rss);
       std::cout << "  SOAK SUMMARY: frames=" << total_frames

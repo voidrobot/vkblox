@@ -12,9 +12,11 @@ namespace qublox::ros {
 namespace {
 
 bool validate_image_bounds(const sensor_msgs::msg::Image& msg, size_t bytes_per_pixel) {
-  if (msg.width == 0u || msg.height == 0u) return false;
+  if (msg.width == 0u || msg.height == 0u)
+    return false;
   const size_t row_bytes = static_cast<size_t>(msg.width) * bytes_per_pixel;
-  if (msg.step < row_bytes) return false;
+  if (msg.step < row_bytes)
+    return false;
   const size_t required =
       static_cast<size_t>(msg.height - 1u) * static_cast<size_t>(msg.step) + row_bytes;
   return msg.data.size() >= required;
@@ -67,10 +69,12 @@ qublox_msgs::msg::MeshBlock fill_mesh_block(const io::TriangleMesh& mesh) {
 bool depth_image_from_ros(const sensor_msgs::msg::Image& msg, DepthImage& out) {
   const int w = static_cast<int>(msg.width);
   const int h = static_cast<int>(msg.height);
-  if (w <= 0 || h <= 0) return false;
+  if (w <= 0 || h <= 0)
+    return false;
 
   if (msg.encoding == "32FC1") {
-    if (!validate_image_bounds(msg, sizeof(float))) return false;
+    if (!validate_image_bounds(msg, sizeof(float)))
+      return false;
     out.width = w;
     out.height = h;
     out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -88,7 +92,8 @@ bool depth_image_from_ros(const sensor_msgs::msg::Image& msg, DepthImage& out) {
   }
 
   if (msg.encoding == "16UC1") {
-    if (!validate_image_bounds(msg, sizeof(uint16_t))) return false;
+    if (!validate_image_bounds(msg, sizeof(uint16_t)))
+      return false;
     out.width = w;
     out.height = h;
     out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -110,10 +115,12 @@ bool depth_image_from_ros(const sensor_msgs::msg::Image& msg, DepthImage& out) {
 bool color_image_from_ros(const sensor_msgs::msg::Image& msg, ColorImage& out) {
   const int w = static_cast<int>(msg.width);
   const int h = static_cast<int>(msg.height);
-  if (w <= 0 || h <= 0) return false;
+  if (w <= 0 || h <= 0)
+    return false;
 
   if (msg.encoding == "rgb8" || msg.encoding == "bgr8") {
-    if (!validate_image_bounds(msg, 3u)) return false;
+    if (!validate_image_bounds(msg, 3u))
+      return false;
     out.width = w;
     out.height = h;
     out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -132,7 +139,8 @@ bool color_image_from_ros(const sensor_msgs::msg::Image& msg, ColorImage& out) {
   }
 
   if (msg.encoding == "rgba8" || msg.encoding == "bgra8") {
-    if (!validate_image_bounds(msg, 4u)) return false;
+    if (!validate_image_bounds(msg, 4u))
+      return false;
     out.width = w;
     out.height = h;
     out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -157,9 +165,12 @@ bool color_image_from_ros(const sensor_msgs::msg::Image& msg, ColorImage& out) {
 bool mask_image_from_ros(const sensor_msgs::msg::Image& msg, MaskImage& out) {
   const int w = static_cast<int>(msg.width);
   const int h = static_cast<int>(msg.height);
-  if (w <= 0 || h <= 0) return false;
-  if (msg.encoding != "mono8" && msg.encoding != "8UC1") return false;
-  if (!validate_image_bounds(msg, 1u)) return false;
+  if (w <= 0 || h <= 0)
+    return false;
+  if (msg.encoding != "mono8" && msg.encoding != "8UC1")
+    return false;
+  if (!validate_image_bounds(msg, 1u))
+    return false;
   out.width = w;
   out.height = h;
   out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -178,10 +189,14 @@ bool pointcloud2_to_xyz(const sensor_msgs::msg::PointCloud2& msg, std::vector<Ve
   }
   int off_x = -1, off_y = -1, off_z = -1;
   for (const auto& f : msg.fields) {
-    if (f.datatype != sensor_msgs::msg::PointField::FLOAT32) continue;
-    if (f.name == "x") off_x = static_cast<int>(f.offset);
-    else if (f.name == "y") off_y = static_cast<int>(f.offset);
-    else if (f.name == "z") off_z = static_cast<int>(f.offset);
+    if (f.datatype != sensor_msgs::msg::PointField::FLOAT32)
+      continue;
+    if (f.name == "x")
+      off_x = static_cast<int>(f.offset);
+    else if (f.name == "y")
+      off_y = static_cast<int>(f.offset);
+    else if (f.name == "z")
+      off_z = static_cast<int>(f.offset);
   }
   if (off_x < 0 || off_y < 0 || off_z < 0) {
     return false;
@@ -223,11 +238,9 @@ Transform transform_from_ros(const geometry_msgs::msg::TransformStamped& msg) {
             static_cast<float>(r.w)});
 }
 
-qublox_msgs::msg::DistanceMapSlice slice_to_ros(
-    const EsdfSlice2D& slice,
-    const std_msgs::msg::Header& header,
-    float slice_height_m,
-    float unknown_value) {
+qublox_msgs::msg::DistanceMapSlice slice_to_ros(const EsdfSlice2D& slice,
+                                                const std_msgs::msg::Header& header,
+                                                float slice_height_m, float unknown_value) {
   qublox_msgs::msg::DistanceMapSlice msg{};
   msg.header = header;
   msg.resolution = slice.voxel_size;
@@ -241,12 +254,11 @@ qublox_msgs::msg::DistanceMapSlice slice_to_ros(
   return msg;
 }
 
-nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
-    const EsdfSlice2D& slice,
-    const std_msgs::msg::Header& header,
-    float /*slice_height_m*/,
-    float /*max_cost_distance_m*/,
-    float unknown_value) {
+nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(const EsdfSlice2D& slice,
+                                                     const std_msgs::msg::Header& header,
+                                                     float /*slice_height_m*/,
+                                                     float /*max_cost_distance_m*/,
+                                                     float unknown_value) {
   nav_msgs::msg::OccupancyGrid msg{};
   msg.header = header;
   msg.info.map_load_time = header.stamp;
@@ -274,10 +286,8 @@ nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
   return msg;
 }
 
-qublox_msgs::msg::Mesh mesh_to_ros(
-    const io::TriangleMesh& mesh,
-    const std_msgs::msg::Header& header,
-    float block_size_m) {
+qublox_msgs::msg::Mesh mesh_to_ros(const io::TriangleMesh& mesh,
+                                   const std_msgs::msg::Header& header, float block_size_m) {
   qublox_msgs::msg::Mesh msg{};
   msg.header = header;
   msg.block_size_m = block_size_m;
@@ -295,11 +305,9 @@ qublox_msgs::msg::Mesh mesh_to_ros(
   return msg;
 }
 
-qublox_msgs::msg::Mesh mesh_blocks_to_ros(
-    const std::vector<gpu::MeshBlockData>& blocks,
-    const std_msgs::msg::Header& header,
-    float block_size_m,
-    bool clear) {
+qublox_msgs::msg::Mesh mesh_blocks_to_ros(const std::vector<gpu::MeshBlockData>& blocks,
+                                          const std_msgs::msg::Header& header, float block_size_m,
+                                          bool clear) {
   qublox_msgs::msg::Mesh msg{};
   msg.header = header;
   msg.block_size_m = block_size_m;
@@ -319,9 +327,8 @@ qublox_msgs::msg::Mesh mesh_blocks_to_ros(
   return msg;
 }
 
-visualization_msgs::msg::Marker mesh_to_marker(
-    const io::TriangleMesh& mesh,
-    const std_msgs::msg::Header& header) {
+visualization_msgs::msg::Marker mesh_to_marker(const io::TriangleMesh& mesh,
+                                               const std_msgs::msg::Header& header) {
   visualization_msgs::msg::Marker marker{};
   marker.header = header;
   marker.ns = "qublox_mesh";
@@ -353,11 +360,9 @@ visualization_msgs::msg::Marker mesh_to_marker(
   return marker;
 }
 
-sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
-    const EsdfSlice2D& slice,
-    const std_msgs::msg::Header& header,
-    float slice_height_m,
-    float unknown_value) {
+sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(const EsdfSlice2D& slice,
+                                                   const std_msgs::msg::Header& header,
+                                                   float slice_height_m, float unknown_value) {
   sensor_msgs::msg::PointCloud2 msg{};
   msg.header = header;
   msg.height = 1u;
@@ -392,7 +397,7 @@ sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
     }
   }
 
-  const uint32_t npts = static_cast<uint32_t>(pts.size() / 4u);
+  const auto npts = static_cast<uint32_t>(pts.size() / 4u);
   msg.width = npts;
   msg.row_step = npts * msg.point_step;
   msg.data.resize(static_cast<size_t>(msg.row_step));
@@ -403,9 +408,7 @@ sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
 }
 
 sensor_msgs::msg::PointCloud2 dynamic_points_to_esdf_pointcloud2(
-    const std::vector<Vec3f>& points,
-    const std_msgs::msg::Header& header,
-    float slice_height_m) {
+    const std::vector<Vec3f>& points, const std_msgs::msg::Header& header, float slice_height_m) {
   sensor_msgs::msg::PointCloud2 msg{};
   msg.header = header;
   msg.height = 1u;
@@ -430,11 +433,9 @@ sensor_msgs::msg::PointCloud2 dynamic_points_to_esdf_pointcloud2(
   return msg;
 }
 
-qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
-    const std::vector<Vec3f>& points,
-    float voxel_size_m,
-    float block_size_m,
-    const std_msgs::msg::Header& header) {
+qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(const std::vector<Vec3f>& points,
+                                                          float voxel_size_m, float block_size_m,
+                                                          const std_msgs::msg::Header& header) {
   qublox_msgs::msg::VoxelBlockLayer msg{};
   msg.header = header;
   msg.block_size_m = block_size_m;
@@ -483,11 +484,9 @@ qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
   return msg;
 }
 
-sensor_msgs::msg::Image depth_mask_overlay_to_ros(
-    const DepthImage& depth,
-    const MaskImage* mask,
-    const std_msgs::msg::Header& header,
-    float max_depth_m) {
+sensor_msgs::msg::Image depth_mask_overlay_to_ros(const DepthImage& depth, const MaskImage* mask,
+                                                  const std_msgs::msg::Header& header,
+                                                  float max_depth_m) {
   sensor_msgs::msg::Image msg{};
   msg.header = header;
   msg.width = static_cast<uint32_t>(depth.width);
@@ -525,10 +524,8 @@ sensor_msgs::msg::Image depth_mask_overlay_to_ros(
   return msg;
 }
 
-sensor_msgs::msg::Image color_mask_overlay_to_ros(
-    const ColorImage& color,
-    const MaskImage* mask,
-    const std_msgs::msg::Header& header) {
+sensor_msgs::msg::Image color_mask_overlay_to_ros(const ColorImage& color, const MaskImage* mask,
+                                                  const std_msgs::msg::Header& header) {
   sensor_msgs::msg::Image msg{};
   msg.header = header;
   msg.width = static_cast<uint32_t>(color.width);
@@ -554,16 +551,12 @@ sensor_msgs::msg::Image color_mask_overlay_to_ros(
   return msg;
 }
 
-sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(
-    const DepthImage& depth,
-    const Camera& cam,
-    const Transform& T_L_C,
-    const std_msgs::msg::Header& header,
-    float min_depth_m,
-    float max_depth_m,
-    uint32_t stride,
-    const MaskImage* mask,
-    bool only_masked) {
+sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(const DepthImage& depth, const Camera& cam,
+                                                   const Transform& T_L_C,
+                                                   const std_msgs::msg::Header& header,
+                                                   float min_depth_m, float max_depth_m,
+                                                   uint32_t stride, const MaskImage* mask,
+                                                   bool only_masked) {
   sensor_msgs::msg::PointCloud2 msg{};
   msg.header = header;
   msg.height = 1u;
@@ -590,8 +583,8 @@ sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(
 
   std::vector<float> coords;
   coords.reserve(static_cast<size_t>((depth.width / step) * (depth.height / step)) * 3u);
-  for (uint32_t v = 0; v < depth.height; v += step) {
-    for (uint32_t u = 0; u < depth.width; u += step) {
+  for (int v = 0; v < depth.height; v += static_cast<int>(step)) {
+    for (int u = 0; u < depth.width; u += static_cast<int>(step)) {
       const size_t idx = static_cast<size_t>(v) * depth.width + u;
       if (only_masked && mask->data[idx] == 0u) {
         continue;
@@ -600,10 +593,8 @@ sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(
       if (!std::isfinite(d) || d < min_depth_m || d > max_depth_m) {
         continue;
       }
-      const Vec3f p_c{
-          (static_cast<float>(u) + 0.5f - cam.cx) * d / cam.fx,
-          (static_cast<float>(v) + 0.5f - cam.cy) * d / cam.fy,
-          d};
+      const Vec3f p_c{(static_cast<float>(u) + 0.5f - cam.cx) * d / cam.fx,
+                      (static_cast<float>(v) + 0.5f - cam.cy) * d / cam.fy, d};
       const Vec3f p_l = T_L_C.transform_point(p_c);
       coords.push_back(p_l.x);
       coords.push_back(p_l.y);
@@ -619,11 +610,9 @@ sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(
   return msg;
 }
 
-visualization_msgs::msg::Marker slice_bounds_to_marker(
-    const EsdfSlice2D& slice,
-    float min_z_m,
-    float max_z_m,
-    const std_msgs::msg::Header& header) {
+visualization_msgs::msg::Marker slice_bounds_to_marker(const EsdfSlice2D& slice, float min_z_m,
+                                                       float max_z_m,
+                                                       const std_msgs::msg::Header& header) {
   // Match upstream nvblox esdf_slice_bounds Marker: TRIANGLE_LIST translucent planes
   // at min_z_m (green) and max_z_m (red) with alpha=0.25.
   visualization_msgs::msg::Marker marker{};
@@ -640,8 +629,8 @@ visualization_msgs::msg::Marker slice_bounds_to_marker(
   marker.color.b = 0.0f;
   marker.color.a = 0.25f;
 
-  const double x0 = static_cast<double>(slice.min_x);
-  const double y0 = static_cast<double>(slice.min_y);
+  const auto x0 = static_cast<double>(slice.min_x);
+  const auto y0 = static_cast<double>(slice.min_y);
   const double x1 = x0 + static_cast<double>(slice.width) * slice.voxel_size;
   const double y1 = y0 + static_cast<double>(slice.height) * slice.voxel_size;
 
@@ -676,11 +665,8 @@ visualization_msgs::msg::Marker slice_bounds_to_marker(
 }
 
 qublox_msgs::msg::VoxelBlockLayer mesh_blocks_to_voxel_layer(
-    const std::vector<gpu::MeshBlockData>& blocks,
-    float voxel_size_m,
-    float block_size_m,
-    const std_msgs::msg::Header& header,
-    bool use_vertex_color) {
+    const std::vector<gpu::MeshBlockData>& blocks, float voxel_size_m, float block_size_m,
+    const std_msgs::msg::Header& header, bool use_vertex_color) {
   qublox_msgs::msg::VoxelBlockLayer msg{};
   msg.header = header;
   msg.block_size_m = block_size_m;

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 void (voidrobot)
 
+#include "qublox_ros/qublox_node.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include "qublox_ros/qublox_node.hpp"
+#include <numbers>
 
 #include <rclcpp_components/register_node_macro.hpp>
 
@@ -22,20 +23,19 @@ uint64_t pack_mesh_block_key(const Index3D& b) {
 
 }  // namespace
 
-QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
-    : rclcpp::Node("qublox_node", options) {
+QubloxNode::QubloxNode(const rclcpp::NodeOptions& options) : rclcpp::Node("qublox_node", options) {
   global_frame_ = this->declare_parameter<std::string>("global_frame", "odom");
-  map_clearing_frame_id_ = this->declare_parameter<std::string>("map_clearing_frame_id", "base_link");
+  map_clearing_frame_id_ =
+      this->declare_parameter<std::string>("map_clearing_frame_id", "base_link");
   mapping_type_ = this->declare_parameter<std::string>("mapping_type", "static_tsdf");
   esdf_mode_ = this->declare_parameter<std::string>("esdf_mode", "2d");
-  num_cameras_ = std::clamp(
-      static_cast<int>(this->declare_parameter<int>("num_cameras", 1)), 1, 4);
+  num_cameras_ = std::clamp(static_cast<int>(this->declare_parameter<int>("num_cameras", 1)), 1, 4);
   use_lidar_ = this->declare_parameter<bool>("use_lidar", false);
   voxel_size_ = static_cast<float>(this->declare_parameter<double>("voxel_size", 0.05));
   max_integration_distance_m_ =
       static_cast<float>(this->declare_parameter<double>("max_integration_distance_m", 5.0));
-  lidar_max_integration_distance_m_ = static_cast<float>(
-      this->declare_parameter<double>("lidar_max_integration_distance_m", 10.0));
+  lidar_max_integration_distance_m_ =
+      static_cast<float>(this->declare_parameter<double>("lidar_max_integration_distance_m", 10.0));
   esdf_slice_min_height_ =
       static_cast<float>(this->declare_parameter<double>("esdf_slice_min_height", 0.0));
   esdf_slice_max_height_ =
@@ -62,16 +62,16 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       static_cast<float>(this->declare_parameter<double>("decay_tsdf_rate_hz", 5.0));
   tsdf_decay_factor_ =
       static_cast<float>(this->declare_parameter<double>("tsdf_decay_factor", 0.95));
-  tsdf_decayed_weight_threshold_ = static_cast<float>(
-      this->declare_parameter<double>("tsdf_decayed_weight_threshold", 0.001));
-  decay_dynamic_occupancy_rate_hz_ = static_cast<float>(
-      this->declare_parameter<double>("decay_dynamic_occupancy_rate_hz", 10.0));
-  clear_map_outside_radius_rate_hz_ = static_cast<float>(
-      this->declare_parameter<double>("clear_map_outside_radius_rate_hz", 1.0));
+  tsdf_decayed_weight_threshold_ =
+      static_cast<float>(this->declare_parameter<double>("tsdf_decayed_weight_threshold", 0.001));
+  decay_dynamic_occupancy_rate_hz_ =
+      static_cast<float>(this->declare_parameter<double>("decay_dynamic_occupancy_rate_hz", 10.0));
+  clear_map_outside_radius_rate_hz_ =
+      static_cast<float>(this->declare_parameter<double>("clear_map_outside_radius_rate_hz", 1.0));
   decay_radius_m_ = static_cast<float>(this->declare_parameter<double>("decay_radius_m", 15.0));
   max_age_frames_ = static_cast<int>(this->declare_parameter<int>("max_age_frames", 0));
-  max_input_queue_length_ = std::max(
-      1, static_cast<int>(this->declare_parameter<int>("maximum_input_queue_length", 10)));
+  max_input_queue_length_ =
+      std::max(1, static_cast<int>(this->declare_parameter<int>("maximum_input_queue_length", 10)));
   input_qos_ = this->declare_parameter<std::string>("input_qos", "DEFAULT");
 
   lidar_model_.num_azimuth_divisions =
@@ -79,7 +79,7 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   lidar_model_.num_elevation_divisions =
       std::max(1, static_cast<int>(this->declare_parameter<int>("lidar_height", 16)));
   const double vfov_deg = this->declare_parameter<double>("lidar_vertical_fov_deg", 30.0);
-  lidar_model_.vertical_fov_rad = static_cast<float>(vfov_deg * 3.14159265358979323846 / 180.0);
+  lidar_model_.vertical_fov_rad = static_cast<float>(vfov_deg * std::numbers::pi / 180.0);
 
   const int max_blocks = static_cast<int>(this->declare_parameter<int>("max_blocks", 0));
 
@@ -99,22 +99,17 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   if (esdf_mode_ == "3d") {
     esdf_int_ = std::make_unique<gpu::VulkanEsdfIntegrator>(*vk_ctx_, mapper_->capacity_blocks());
   }
-  mesh_ext_ = std::make_unique<gpu::VulkanMeshExtractor>(*vk_ctx_, mapper_->capacity_blocks(), 524288u);
+  mesh_ext_ =
+      std::make_unique<gpu::VulkanMeshExtractor>(*vk_ctx_, mapper_->capacity_blocks(), 524288u);
   dyn_layer_ = std::make_unique<gpu::VulkanDynamicLayer>(*vk_ctx_, mapper_->capacity_blocks());
 
   RCLCPP_INFO(
       get_logger(),
       "qublox_node initialized on Vulkan device [%s] (voxel=%.3fm, max_blocks=%u [0=unlimited], "
       "initial_blocks=%u, mode=%s, esdf=%s, cams=%d, lidar=%s, global_frame=%s)",
-      vk_ctx_->device_info().device_name.c_str(),
-      voxel_size_,
-      mcfg.max_blocks,
-      mapper_->capacity_blocks(),
-      mapping_type_.c_str(),
-      esdf_mode_.c_str(),
-      num_cameras_,
-      use_lidar_ ? "ON" : "OFF",
-      global_frame_.c_str());
+      vk_ctx_->device_info().device_name.c_str(), voxel_size_, mcfg.max_blocks,
+      mapper_->capacity_blocks(), mapping_type_.c_str(), esdf_mode_.c_str(), num_cameras_,
+      use_lidar_ ? "ON" : "OFF", global_frame_.c_str());
 
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
@@ -128,11 +123,10 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   sensor_sub_opts.callback_group = cb_group_sensor_;
 
   // Matches upstream nvblox_node.cpp (kQueueSize = 10) and nvblox_sim.yaml (input_qos="DEFAULT").
-  const size_t qos_depth = static_cast<size_t>(max_input_queue_length_);
-  rclcpp::QoS sensor_qos =
-      (input_qos_ == "SENSOR_DATA")
-          ? rclcpp::SensorDataQoS().keep_last(qos_depth)
-          : rclcpp::QoS(rclcpp::KeepLast(qos_depth)).reliable();
+  const auto qos_depth = static_cast<size_t>(max_input_queue_length_);
+  rclcpp::QoS sensor_qos = (input_qos_ == "SENSOR_DATA")
+                               ? rclcpp::SensorDataQoS().keep_last(qos_depth)
+                               : rclcpp::QoS(rclcpp::KeepLast(qos_depth)).reliable();
 
   camera_streams_.resize(static_cast<size_t>(num_cameras_));
   for (size_t ci = 0; ci < camera_streams_.size(); ++ci) {
@@ -140,34 +134,30 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
     auto& st = camera_streams_[ci];
     st.sub_cam_info = this->create_subscription<sensor_msgs::msg::CameraInfo>(
         prefix + "/depth/camera_info", sensor_qos,
-        [this, ci](const sensor_msgs::msg::CameraInfo::ConstSharedPtr msg) {
+        [this, ci](const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg) {
           on_camera_info(ci, msg);
         },
         sensor_sub_opts);
     st.sub_depth = this->create_subscription<sensor_msgs::msg::Image>(
         prefix + "/depth/image", sensor_qos,
-        [this, ci](const sensor_msgs::msg::Image::ConstSharedPtr msg) {
-          on_depth_image(ci, msg);
-        },
+        [this, ci](const sensor_msgs::msg::Image::ConstSharedPtr& msg) { on_depth_image(ci, msg); },
         sensor_sub_opts);
     st.sub_color = this->create_subscription<sensor_msgs::msg::Image>(
         prefix + "/color/image", sensor_qos,
-        [this, ci](const sensor_msgs::msg::Image::ConstSharedPtr msg) {
-          on_color_image(ci, msg);
-        },
+        [this, ci](const sensor_msgs::msg::Image::ConstSharedPtr& msg) { on_color_image(ci, msg); },
         sensor_sub_opts);
     st.sub_mask = this->create_subscription<sensor_msgs::msg::Image>(
         prefix + "/mask/image", sensor_qos,
-        [this, ci](const sensor_msgs::msg::Image::ConstSharedPtr msg) {
-          on_mask_image(ci, msg);
-        },
+        [this, ci](const sensor_msgs::msg::Image::ConstSharedPtr& msg) { on_mask_image(ci, msg); },
         sensor_sub_opts);
   }
 
   if (use_lidar_) {
     sub_lidar_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
         "pointcloud", sensor_qos,
-        std::bind(&QubloxNode::on_lidar_pointcloud, this, std::placeholders::_1),
+        [this](const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
+          on_lidar_pointcloud(msg);
+        },
         sensor_sub_opts);
   }
 
@@ -175,8 +165,7 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       this->create_publisher<qublox_msgs::msg::DistanceMapSlice>("~/static_map_slice", 10);
   pub_combined_slice_ =
       this->create_publisher<qublox_msgs::msg::DistanceMapSlice>("~/combined_map_slice", 10);
-  pub_esdf_grid_ =
-      this->create_publisher<nav_msgs::msg::OccupancyGrid>("~/esdf_map_grid", 10);
+  pub_esdf_grid_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>("~/esdf_map_grid", 10);
   pub_static_esdf_pc_ =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("~/static_esdf_pointcloud", 10);
   pub_dynamic_esdf_pc_ =
@@ -190,10 +179,8 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   pub_mesh_ = this->create_publisher<qublox_msgs::msg::Mesh>("~/mesh", 10);
   pub_mesh_marker_ = this->create_publisher<visualization_msgs::msg::Marker>("~/mesh_marker", 10);
   // Tier 2 subscriber-gated publishers matching upstream nvblox_node
-  pub_color_layer_ =
-      this->create_publisher<qublox_msgs::msg::VoxelBlockLayer>("~/color_layer", 10);
-  pub_tsdf_layer_ =
-      this->create_publisher<qublox_msgs::msg::VoxelBlockLayer>("~/tsdf_layer", 10);
+  pub_color_layer_ = this->create_publisher<qublox_msgs::msg::VoxelBlockLayer>("~/color_layer", 10);
+  pub_tsdf_layer_ = this->create_publisher<qublox_msgs::msg::VoxelBlockLayer>("~/tsdf_layer", 10);
   pub_esdf_slice_bounds_ =
       this->create_publisher<visualization_msgs::msg::Marker>("~/esdf_slice_bounds", 10);
   pub_back_projected_depth_ =
@@ -212,60 +199,55 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       this->create_publisher<nav_msgs::msg::OccupancyGrid>("~/combined_occupancy_grid", 10);
 
   srv_save_ply_ = this->create_service<qublox_msgs::srv::FilePath>(
-      "~/save_ply",
-      std::bind(&QubloxNode::on_save_ply, this, std::placeholders::_1, std::placeholders::_2));
+      "~/save_ply", [this](const std::shared_ptr<qublox_msgs::srv::FilePath::Request>& req,
+                           const std::shared_ptr<qublox_msgs::srv::FilePath::Response>& res) {
+        on_save_ply(req, res);
+      });
 
   // Upstream nvblox_node.cpp tick() equivalent: 10 ms queue processor in its own callback group.
   timer_process_queues_ = this->create_wall_timer(
-      std::chrono::milliseconds(10),
-      std::bind(&QubloxNode::on_process_queues_timer, this),
-      cb_group_process_);
+      std::chrono::milliseconds(10), [this]() { on_process_queues_timer(); }, cb_group_process_);
 
   if (update_esdf_rate_hz_ > 0.0f) {
     const auto period = std::chrono::duration<double>(1.0 / update_esdf_rate_hz_);
     timer_esdf_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_esdf_timer, this),
-        cb_group_esdf_);
+        [this]() { on_esdf_timer(); }, cb_group_esdf_);
   }
   if (update_mesh_rate_hz_ > 0.0f) {
     const auto period = std::chrono::duration<double>(1.0 / update_mesh_rate_hz_);
     timer_mesh_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_mesh_timer, this),
-        cb_group_mesh_);
+        [this]() { on_mesh_timer(); }, cb_group_mesh_);
   }
   if (decay_tsdf_rate_hz_ > 0.0f && tsdf_decay_factor_ > 0.0f && tsdf_decay_factor_ < 1.0f) {
     const auto period = std::chrono::duration<double>(1.0 / decay_tsdf_rate_hz_);
     timer_tsdf_decay_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_tsdf_decay_timer, this),
-        cb_group_process_);
+        [this]() { on_tsdf_decay_timer(); }, cb_group_process_);
   }
   if (mapping_type_ == "dynamic" && decay_dynamic_occupancy_rate_hz_ > 0.0f) {
     const auto period = std::chrono::duration<double>(1.0 / decay_dynamic_occupancy_rate_hz_);
     timer_dyn_decay_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_dyn_decay_timer, this),
-        cb_group_esdf_);
+        [this]() { on_dyn_decay_timer(); }, cb_group_esdf_);
   }
   if (clear_map_outside_radius_rate_hz_ > 0.0f && (decay_radius_m_ > 0.0f || max_age_frames_ > 0)) {
     const auto period = std::chrono::duration<double>(1.0 / clear_map_outside_radius_rate_hz_);
     timer_clear_map_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_clear_map_timer, this),
-        cb_group_process_);
+        [this]() { on_clear_map_timer(); }, cb_group_process_);
   }
 }
 
-void QubloxNode::on_camera_info(
-    size_t cam_idx, const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg) {
+void QubloxNode::on_camera_info(size_t cam_idx,
+                                const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg) {
   std::lock_guard<std::mutex> lock(sensor_mutex_);
   camera_streams_[cam_idx].latest_camera = camera_from_ros(*msg);
 }
 
-void QubloxNode::on_color_image(
-    size_t cam_idx, const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
+void QubloxNode::on_color_image(size_t cam_idx,
+                                const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
   auto color = std::make_shared<ColorImage>();
   if (!color_image_from_ros(*msg, *color)) {
     return;
@@ -278,8 +260,7 @@ void QubloxNode::on_color_image(
   }
 }
 
-void QubloxNode::on_mask_image(
-    size_t cam_idx, const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
+void QubloxNode::on_mask_image(size_t cam_idx, const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
   auto mask = std::make_shared<MaskImage>();
   if (!mask_image_from_ros(*msg, *mask)) {
     return;
@@ -292,12 +273,12 @@ void QubloxNode::on_mask_image(
   }
 }
 
-void QubloxNode::on_depth_image(
-    size_t cam_idx, const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
+void QubloxNode::on_depth_image(size_t cam_idx,
+                                const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
   auto depth = std::make_shared<DepthImage>();
   if (!depth_image_from_ros(*msg, *depth)) {
-    RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 5000, "Unsupported depth encoding: %s", msg->encoding.c_str());
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Unsupported depth encoding: %s",
+                         msg->encoding.c_str());
     return;
   }
   std::lock_guard<std::mutex> lock(sensor_mutex_);
@@ -363,7 +344,8 @@ void QubloxNode::on_process_queues_timer() {
     }
     const Camera cam = *cam_opt;
 
-    // 1. Drain ready depth frames whose exact-timestamp TF is available (no TimePointZero fallback).
+    // 1. Drain ready depth frames whose exact-timestamp TF is available (no TimePointZero
+    // fallback).
     while (true) {
       TimedDepth item{};
       std::shared_ptr<const MaskImage> mask_ref;
@@ -374,8 +356,8 @@ void QubloxNode::on_process_queues_timer() {
         std::lock_guard<std::mutex> slock(sensor_mutex_);
         auto& st = camera_streams_[ci];
         for (auto it = st.depth_queue.begin(); it != st.depth_queue.end(); ++it) {
-          if (tf_buffer_->canTransform(
-                  global_frame_, it->frame_id, it->stamp, tf2::durationFromSec(0.0))) {
+          if (tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
+                                       tf2::durationFromSec(0.0))) {
             try {
               tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
             } catch (const tf2::TransformException&) {
@@ -429,7 +411,8 @@ void QubloxNode::on_process_queues_timer() {
           pub_back_projected_depth_->publish(depth_to_pointcloud2(
               depth, cam, T_L_C, world_hdr, 0.1f, max_integration_distance_m_, 4u, nullptr, false));
         }
-        if (is_dynamic && mask_ptr != nullptr && pub_dynamic_points_->get_subscription_count() > 0u) {
+        if (is_dynamic && mask_ptr != nullptr &&
+            pub_dynamic_points_->get_subscription_count() > 0u) {
           std_msgs::msg::Header world_hdr{};
           world_hdr.stamp = item.stamp;
           world_hdr.frame_id = global_frame_;
@@ -439,7 +422,8 @@ void QubloxNode::on_process_queues_timer() {
       }
     }
 
-    // 2. Drain ready color frames independently with their own exact-timestamp TF and matched depth.
+    // 2. Drain ready color frames independently with their own exact-timestamp TF and matched
+    // depth.
     if (integrate_color_rate_hz_ > 0.0f) {
       const double min_period_s = 1.0 / static_cast<double>(integrate_color_rate_hz_);
       while (true) {
@@ -453,8 +437,8 @@ void QubloxNode::on_process_queues_timer() {
           std::lock_guard<std::mutex> slock(sensor_mutex_);
           auto& st = camera_streams_[ci];
           for (auto it = st.color_queue.begin(); it != st.color_queue.end(); ++it) {
-            if (!tf_buffer_->canTransform(
-                    global_frame_, it->frame_id, it->stamp, tf2::durationFromSec(0.0))) {
+            if (!tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
+                                          tf2::durationFromSec(0.0))) {
               continue;
             }
             auto d = find_matching_depth_locked(st, it->stamp);
@@ -521,8 +505,8 @@ void QubloxNode::on_process_queues_timer() {
       {
         std::lock_guard<std::mutex> slock(sensor_mutex_);
         for (auto it = lidar_queue_.begin(); it != lidar_queue_.end(); ++it) {
-          if (tf_buffer_->canTransform(
-                  global_frame_, it->frame_id, it->stamp, tf2::durationFromSec(0.0))) {
+          if (tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
+                                       tf2::durationFromSec(0.0))) {
             try {
               tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
             } catch (const tf2::TransformException&) {
@@ -582,8 +566,8 @@ void QubloxNode::on_dyn_decay_timer() {
 void QubloxNode::on_clear_map_timer() {
   geometry_msgs::msg::TransformStamped tf_stamped;
   try {
-    tf_stamped = tf_buffer_->lookupTransform(
-        global_frame_, map_clearing_frame_id_, tf2::TimePointZero);
+    tf_stamped =
+        tf_buffer_->lookupTransform(global_frame_, map_clearing_frame_id_, tf2::TimePointZero);
   } catch (const tf2::TransformException&) {
     return;
   }
@@ -611,16 +595,13 @@ void QubloxNode::on_esdf_timer() {
   ecfg.slice_max_z_m = esdf_slice_max_height_;
 
   const bool use_dyn = (mapping_type_ == "dynamic");
-  const bool need_static =
-      (pub_static_slice_->get_subscription_count() > 0u ||
-       pub_static_esdf_pc_->get_subscription_count() > 0u ||
-       pub_static_occ_grid_->get_subscription_count() > 0u);
+  const bool need_static = (pub_static_slice_->get_subscription_count() > 0u ||
+                            pub_static_esdf_pc_->get_subscription_count() > 0u ||
+                            pub_static_occ_grid_->get_subscription_count() > 0u);
   const bool need_dyn_layer = (use_dyn && pub_dynamic_occ_layer_->get_subscription_count() > 0u);
-  const bool need_dyn_esdf =
-      (use_dyn &&
-       (pub_dynamic_esdf_pc_->get_subscription_count() > 0u ||
-        pub_dynamic_slice_->get_subscription_count() > 0u ||
-        pub_dynamic_occ_grid_->get_subscription_count() > 0u));
+  const bool need_dyn_esdf = (use_dyn && (pub_dynamic_esdf_pc_->get_subscription_count() > 0u ||
+                                          pub_dynamic_slice_->get_subscription_count() > 0u ||
+                                          pub_dynamic_occ_grid_->get_subscription_count() > 0u));
 
   EsdfSlice2D static_slice{};
   EsdfSlice2D combined_slice{};
@@ -629,9 +610,8 @@ void QubloxNode::on_esdf_timer() {
   bool has_static = false;
   bool has_dynamic_slice = false;
   const bool need_dyn_slice_or_grid =
-      (use_dyn &&
-       (pub_dynamic_slice_->get_subscription_count() > 0u ||
-        pub_dynamic_occ_grid_->get_subscription_count() > 0u));
+      (use_dyn && (pub_dynamic_slice_->get_subscription_count() > 0u ||
+                   pub_dynamic_occ_grid_->get_subscription_count() > 0u));
   constexpr float kUnkOpt = kEsdfUnknownDistanceOptimistic;
 
   {
@@ -703,14 +683,13 @@ void QubloxNode::on_esdf_timer() {
           slice_to_pointcloud2(combined_slice, header, esdf_slice_height_, kUnkOpt));
     }
     if (pub_esdf_slice_bounds_->get_subscription_count() > 0u) {
-      pub_esdf_slice_bounds_->publish(slice_bounds_to_marker(
-          combined_slice, esdf_slice_min_height_, esdf_slice_max_height_, header));
+      pub_esdf_slice_bounds_->publish(slice_bounds_to_marker(combined_slice, esdf_slice_min_height_,
+                                                             esdf_slice_max_height_, header));
     }
   }
   if (has_static && static_slice.width > 0 && static_slice.height > 0) {
     if (pub_static_slice_->get_subscription_count() > 0u) {
-      pub_static_slice_->publish(
-          slice_to_ros(static_slice, header, esdf_slice_height_, kUnkOpt));
+      pub_static_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_, kUnkOpt));
     }
     if (pub_static_esdf_pc_->get_subscription_count() > 0u) {
       pub_static_esdf_pc_->publish(
@@ -727,8 +706,7 @@ void QubloxNode::on_esdf_timer() {
   }
   if (has_dynamic_slice && dynamic_slice.width > 0 && dynamic_slice.height > 0) {
     if (pub_dynamic_slice_->get_subscription_count() > 0u) {
-      pub_dynamic_slice_->publish(
-          slice_to_ros(dynamic_slice, header, esdf_slice_height_, kUnkOpt));
+      pub_dynamic_slice_->publish(slice_to_ros(dynamic_slice, header, esdf_slice_height_, kUnkOpt));
     }
     if (pub_dynamic_occ_grid_->get_subscription_count() > 0u) {
       pub_dynamic_occ_grid_->publish(
@@ -753,11 +731,9 @@ void QubloxNode::on_esdf_timer() {
 
 void QubloxNode::on_mesh_timer() {
   const size_t mesh_subs = pub_mesh_->get_subscription_count();
-  const bool has_any_sub =
-      (mesh_subs > 0u ||
-       pub_mesh_marker_->get_subscription_count() > 0u ||
-       pub_color_layer_->get_subscription_count() > 0u ||
-       pub_tsdf_layer_->get_subscription_count() > 0u);
+  const bool has_any_sub = (mesh_subs > 0u || pub_mesh_marker_->get_subscription_count() > 0u ||
+                            pub_color_layer_->get_subscription_count() > 0u ||
+                            pub_tsdf_layer_->get_subscription_count() > 0u);
   if (!has_any_sub) {
     last_mesh_sub_count_ = 0u;
     return;
@@ -790,9 +766,9 @@ void QubloxNode::on_mesh_timer() {
     }
 
     if (!target_slots.empty()) {
-      mesh_ext_->extract_blocks_incremental(
-          *mapper_, target_slots, dirty_blocks, mesh_integrator_min_weight_,
-          mesh_integrator_weld_vertices_);
+      mesh_ext_->extract_blocks_incremental(*mapper_, target_slots, dirty_blocks,
+                                            mesh_integrator_min_weight_,
+                                            mesh_integrator_weld_vertices_);
     }
 
     if (pub_mesh_marker_->get_subscription_count() > 0u) {
@@ -811,7 +787,8 @@ void QubloxNode::on_mesh_timer() {
     published_mesh_blocks_.clear();
   }
 
-  // Emit empty MeshBlocks for blocks evicted by decay_blocks() / decay_tsdf() (upstream getClearedBlocks).
+  // Emit empty MeshBlocks for blocks evicted by decay_blocks() / decay_tsdf() (upstream
+  // getClearedBlocks).
   if (!new_sub) {
     for (const auto& cb : cleared_blocks) {
       const uint64_t key = pack_mesh_block_key(cb);
@@ -851,9 +828,8 @@ void QubloxNode::on_mesh_timer() {
   }
 }
 
-void QubloxNode::on_save_ply(
-    const std::shared_ptr<qublox_msgs::srv::FilePath::Request> req,
-    std::shared_ptr<qublox_msgs::srv::FilePath::Response> res) {
+void QubloxNode::on_save_ply(const std::shared_ptr<qublox_msgs::srv::FilePath::Request>& req,
+                             const std::shared_ptr<qublox_msgs::srv::FilePath::Response>& res) {
   try {
     io::TriangleMesh mesh{};
     {

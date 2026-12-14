@@ -19,8 +19,9 @@ namespace qublox::gpu {
 
 struct VulkanTsdfMapperConfig {
   float voxel_size_m = 0.05f;
-  // 0 = unlimited dynamic growth up to vk::kMaxTotalBlocks (1,048,576 blocks across 128 BDA chunks).
-  // Positive values set an optional hard cap (for bounded tests or memory-constrained profiles).
+  // 0 = unlimited dynamic growth up to vk::kMaxTotalBlocks (1,048,576 blocks across 128 BDA
+  // chunks). Positive values set an optional hard cap (for bounded tests or memory-constrained
+  // profiles).
   uint32_t max_blocks = 0u;
   uint32_t initial_blocks = vk::kBlocksPerChunk;
   uint32_t hash_capacity = 0u;  // 0 = auto power-of-two (>= 4 * initial_blocks).
@@ -51,41 +52,26 @@ class VulkanTsdfMapper {
 
   void reset();
 
-  IntegrateStats integrate_depth(
-      const DepthImage& depth,
-      const Camera& camera,
-      const Transform& T_L_C,
-      const MaskImage* dynamic_mask = nullptr);
+  IntegrateStats integrate_depth(const DepthImage& depth, const Camera& camera,
+                                 const Transform& T_L_C, const MaskImage* dynamic_mask = nullptr);
 
   // Spherical 3D LiDAR range-image TSDF integration (upstream nvblox LiDARProjectiveIntegrator).
-  IntegrateStats integrate_lidar(
-      const DepthImage& range_image,
-      const Lidar& lidar,
-      const Transform& T_L_C,
-      float max_integration_distance_m = 10.0f);
+  IntegrateStats integrate_lidar(const DepthImage& range_image, const Lidar& lidar,
+                                 const Transform& T_L_C, float max_integration_distance_m = 10.0f);
 
-  double integrate_color(
-      const ColorImage& color,
-      const DepthImage& depth,
-      const Camera& camera,
-      const Transform& T_L_C,
-      const MaskImage* dynamic_mask = nullptr);
+  double integrate_color(const ColorImage& color, const DepthImage& depth, const Camera& camera,
+                         const Transform& T_L_C, const MaskImage* dynamic_mask = nullptr);
 
   // Evicts blocks older than max_age_frames (if > 0) or outside decay_radius_m (if > 0)
   // and recycles their pool slots into the GPU free-list.
-  uint32_t decay_blocks(
-      const Vec3f& robot_pos_m,
-      float decay_radius_m,
-      uint32_t max_age_frames);
+  uint32_t decay_blocks(const Vec3f& robot_pos_m, float decay_radius_m, uint32_t max_age_frames);
 
   // Upstream tsdf_decay_integrator equivalent: multiplies active TSDF voxel weights
   // by decay_factor, clears voxels below weight_threshold, and deallocates fully decayed blocks.
-  // exclude_frames > 0 protects blocks touched within the last N frames (upstream exclude_last_view).
-  uint32_t decay_tsdf(
-      float decay_factor = 0.95f,
-      float weight_threshold = 1e-3f,
-      bool deallocate_decayed_blocks = true,
-      uint32_t exclude_frames = 10u);
+  // exclude_frames > 0 protects blocks touched within the last N frames (upstream
+  // exclude_last_view).
+  uint32_t decay_tsdf(float decay_factor = 0.95f, float weight_threshold = 1e-3f,
+                      bool deallocate_decayed_blocks = true, uint32_t exclude_frames = 10u);
 
   // Returns Index3D of blocks cleared by decay_blocks() / decay_tsdf() since last call
   // (upstream static_mapper->getClearedBlocks equivalent for RViz mesh removal).
@@ -93,10 +79,8 @@ class VulkanTsdfMapper {
 
   // Runs GPU exclusive prefix sum on in_flags[0..count-1] -> out_offsets[0..count-1]
   // and returns total sum. Supports count <= 65536.
-  uint32_t gpu_exclusive_prefix_sum(
-      const vk::Buffer& in_buf,
-      const vk::Buffer& out_buf,
-      uint32_t count) const;
+  uint32_t gpu_exclusive_prefix_sum(const vk::Buffer& in_buf, const vk::Buffer& out_buf,
+                                    uint32_t count) const;
 
   // Downloads active GPU blocks into CPU TsdfLayer / ColorLayer (zero-copy UMA read).
   void download_tsdf_layer(TsdfLayer& out_layer) const;
@@ -131,14 +115,9 @@ class VulkanTsdfMapper {
   Index3D block_index_for_slot(uint32_t slot) const;
 
  private:
-  void upload_frame_params(
-      const Camera& camera,
-      const Transform& T_L_C,
-      bool has_mask) const;
-  void upload_lidar_frame_params(
-      const Lidar& lidar,
-      const Transform& T_L_C,
-      float max_integration_distance_m) const;
+  void upload_frame_params(const Camera& camera, const Transform& T_L_C, bool has_mask) const;
+  void upload_lidar_frame_params(const Lidar& lidar, const Transform& T_L_C,
+                                 float max_integration_distance_m) const;
   void upload_mask(const MaskImage* mask, int width, int height) const;
   bool grow_capacity(uint32_t target_blocks);
   bool rehash_table(uint32_t new_hash_capacity);

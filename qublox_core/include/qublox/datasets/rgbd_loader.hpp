@@ -23,19 +23,16 @@ struct RgbdFrame {
 };
 
 // Loads a 16-bit grayscale PNG depth image into meters (raw_u16 / depth_scale).
-DepthImage load_depth_png_16bit(
-    const std::filesystem::path& path,
-    float depth_scale = 1000.0f,
-    uint16_t invalid_max_value = 65535u);
+DepthImage load_depth_png_16bit(const std::filesystem::path& path, float depth_scale = 1000.0f,
+                                uint16_t invalid_max_value = 65535u);
 
 // Loads an 8-bit RGB or RGBA PNG into packed RGBA8 ColorImage.
 ColorImage load_color_png_rgba8(const std::filesystem::path& path);
 
 class ThreeDMatchLoader {
  public:
-  explicit ThreeDMatchLoader(
-      const std::filesystem::path& dataset_root,
-      const std::string& sequence = "seq-01");
+  explicit ThreeDMatchLoader(const std::filesystem::path& dataset_root,
+                             const std::string& sequence = "seq-01");
 
   size_t num_frames() const { return frame_prefixes_.size(); }
   RgbdFrame load_frame(size_t index) const;
@@ -48,9 +45,7 @@ class ThreeDMatchLoader {
 
 class TumRgbdLoader {
  public:
-  explicit TumRgbdLoader(
-      const std::filesystem::path& dataset_root,
-      double max_time_diff_s = 0.02);
+  explicit TumRgbdLoader(const std::filesystem::path& dataset_root, double max_time_diff_s = 0.02);
 
   size_t num_frames() const { return entries_.size(); }
   RgbdFrame load_frame(size_t index) const;

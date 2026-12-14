@@ -18,12 +18,10 @@ class QubloxCostmapLayer : public nav2_costmap_2d::CostmapLayer {
   ~QubloxCostmapLayer() override = default;
 
   void onInitialize() override;
-  void updateBounds(
-      double robot_x, double robot_y, double robot_yaw,
-      double* min_x, double* min_y, double* max_x, double* max_y) override;
-  void updateCosts(
-      nav2_costmap_2d::Costmap2D& master_grid,
-      int min_i, int min_j, int max_i, int max_j) override;
+  void updateBounds(double robot_x, double robot_y, double robot_yaw, double* min_x, double* min_y,
+                    double* max_x, double* max_y) override;
+  void updateCosts(nav2_costmap_2d::Costmap2D& master_grid, int min_i, int min_j, int max_i,
+                   int max_j) override;
   void reset() override;
   bool isClearable() override { return true; }
 
@@ -32,7 +30,7 @@ class QubloxCostmapLayer : public nav2_costmap_2d::CostmapLayer {
   bool lookup_slice_distance(double wx, double wy, float& dist_out) const;
 
   std::string slice_topic_ = "/qublox_node/combined_map_slice";
-  std::string nav2_costmap_global_frame_ = "";
+  std::string nav2_costmap_global_frame_;
   double max_obstacle_distance_ = 1.0;
   double inflation_distance_ = 0.5;
   double cost_scaling_factor_ = 5.0;

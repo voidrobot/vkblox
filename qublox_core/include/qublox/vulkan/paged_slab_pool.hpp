@@ -28,7 +28,8 @@ class PagedSlabPool {
  public:
   PagedSlabPool() = default;
 
-  PagedSlabPool(const VulkanContext& ctx, size_t block_bytes, uint32_t initial_blocks = kBlocksPerChunk) {
+  PagedSlabPool(const VulkanContext& ctx, size_t block_bytes,
+                uint32_t initial_blocks = kBlocksPerChunk) {
     init(ctx, block_bytes, initial_blocks);
   }
 
@@ -37,7 +38,8 @@ class PagedSlabPool {
   PagedSlabPool(const PagedSlabPool&) = delete;
   PagedSlabPool& operator=(const PagedSlabPool&) = delete;
 
-  void init(const VulkanContext& ctx, size_t block_bytes, uint32_t initial_blocks = kBlocksPerChunk) {
+  void init(const VulkanContext& ctx, size_t block_bytes,
+            uint32_t initial_blocks = kBlocksPerChunk) {
     destroy();
     ctx_ = &ctx;
     block_bytes_ = block_bytes;
@@ -47,9 +49,9 @@ class PagedSlabPool {
     const uint64_t chunk_bytes = static_cast<uint64_t>(kBlocksPerChunk) * block_bytes_;
     const uint64_t max_range = ctx_->device_info().max_storage_buffer_range;
     if (max_range > 0 && chunk_bytes > max_range) {
-      throw std::runtime_error(
-          "PagedSlabPool chunk size (" + std::to_string(chunk_bytes) +
-          " B) exceeds device maxStorageBufferRange (" + std::to_string(max_range) + " B).");
+      throw std::runtime_error("PagedSlabPool chunk size (" + std::to_string(chunk_bytes) +
+                               " B) exceeds device maxStorageBufferRange (" +
+                               std::to_string(max_range) + " B).");
     }
 
     buf_chunk_ptrs_ = ctx_->create_storage_buffer(
@@ -83,14 +85,14 @@ class PagedSlabPool {
       return false;
     }
     if (min_blocks > kMaxTotalBlocks) {
-      throw std::runtime_error(
-          "PagedSlabPool capacity exceeded hard limit of " +
-          std::to_string(kMaxTotalBlocks) + " blocks (" + std::to_string(kMaxChunks) + " chunks).");
+      throw std::runtime_error("PagedSlabPool capacity exceeded hard limit of " +
+                               std::to_string(kMaxTotalBlocks) + " blocks (" +
+                               std::to_string(kMaxChunks) + " chunks).");
     }
     const uint32_t needed_chunks = (min_blocks + kBlocksPerChunk - 1u) >> kChunkShift;
     if (needed_chunks > kMaxChunks) {
-      throw std::runtime_error(
-          "PagedSlabPool needed_chunks exceeds kMaxChunks (" + std::to_string(kMaxChunks) + ").");
+      throw std::runtime_error("PagedSlabPool needed_chunks exceeds kMaxChunks (" +
+                               std::to_string(kMaxChunks) + ").");
     }
     if (needed_chunks <= chunks_.size()) {
       return false;
@@ -109,7 +111,9 @@ class PagedSlabPool {
   }
 
   uint32_t chunk_count() const { return static_cast<uint32_t>(chunks_.size()); }
-  uint32_t capacity_blocks() const { return static_cast<uint32_t>(chunks_.size()) * kBlocksPerChunk; }
+  uint32_t capacity_blocks() const {
+    return static_cast<uint32_t>(chunks_.size()) * kBlocksPerChunk;
+  }
   size_t block_bytes() const { return block_bytes_; }
   const Buffer& chunk_ptrs_buffer() const { return buf_chunk_ptrs_; }
   bool initialized() const { return ctx_ != nullptr; }

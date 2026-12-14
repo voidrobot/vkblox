@@ -12,6 +12,7 @@
 
 namespace qublox::mesh {
 
+// clang-format off
 inline constexpr std::array<int32_t, 256> kNumTrianglesTable = {
     0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 2,
     1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 3,
@@ -289,5 +290,6 @@ inline constexpr std::array<int32_t, 256 * 16> kTriangleTable = {
     0, 3, 8, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
 };
+// clang-format on
 
 }  // namespace qublox::mesh
