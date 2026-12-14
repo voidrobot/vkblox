@@ -69,11 +69,13 @@ class QubloxNode : public rclcpp::Node {
   std::unique_ptr<gpu::VulkanMeshExtractor> mesh_ext_;
   std::unique_ptr<gpu::VulkanDynamicLayer> dyn_layer_;
 
-  // Cached sensor state
+  // Cached sensor state (protected by sensor_mutex_, never blocked by GPU work)
+  std::mutex sensor_mutex_;
   std::optional<Camera> latest_camera_;
   std::optional<ColorImage> latest_color_;
   std::optional<MaskImage> latest_mask_;
   uint64_t integrated_frames_ = 0;
+  uint64_t last_esdf_frame_ = 0;
 
   // ROS 2 interfaces
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -94,6 +96,11 @@ class QubloxNode : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_depth_overlay_;
   rclcpp::Publisher<qublox_msgs::msg::Mesh>::SharedPtr pub_mesh_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_mesh_marker_;
+
+  rclcpp::CallbackGroup::SharedPtr cb_group_sensor_;
+  rclcpp::CallbackGroup::SharedPtr cb_group_esdf_;
+  rclcpp::CallbackGroup::SharedPtr cb_group_mesh_;
+  size_t last_mesh_sub_count_ = 0u;
 
   rclcpp::Service<qublox_msgs::srv::FilePath>::SharedPtr srv_save_ply_;
   rclcpp::TimerBase::SharedPtr timer_esdf_;

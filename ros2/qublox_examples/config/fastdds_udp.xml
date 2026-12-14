@@ -14,7 +14,7 @@
             <type>UDPv4</type>
             <sendBufferSize>4194304</sendBufferSize>
             <receiveBufferSize>4194304</receiveBufferSize>
-            <maxMessageSize>65500</maxMessageSize>
+            <maxMessageSize>1450</maxMessageSize>
             <non_blocking_send>true</non_blocking_send>
         </transport_descriptor>
     </transport_descriptors>
@@ -27,14 +27,6 @@
             </userTransports>
             <sendSocketBufferSize>4194304</sendSocketBufferSize>
             <listenSocketBufferSize>4194304</listenSocketBufferSize>
-            <flow_controller_descriptor_list>
-                <flow_controller_descriptor>
-                    <name>qublox_lan_fc</name>
-                    <scheduler>FIFO</scheduler>
-                    <max_bytes_per_period>1048576</max_bytes_per_period>
-                    <period_ms>20</period_ms>
-                </flow_controller_descriptor>
-            </flow_controller_descriptor_list>
         </rtps>
     </participant>
 
@@ -42,7 +34,6 @@
         <qos>
             <publishMode>
                 <kind>ASYNCHRONOUS</kind>
-                <flow_controller_name>qublox_lan_fc</flow_controller_name>
             </publishMode>
         </qos>
         <historyMemoryPolicy>PREALLOCATED_WITH_REALLOC</historyMemoryPolicy>

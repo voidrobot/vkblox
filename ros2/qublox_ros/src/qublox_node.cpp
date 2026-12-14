@@ -43,21 +43,31 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   mcfg.integrator.max_integration_distance_m = max_integration_distance_m_;
 
   mapper_ = std::make_unique<gpu::VulkanTsdfMapper>(*vk_ctx_, mcfg);
-  esdf_int_ = std::make_unique<gpu::VulkanEsdfIntegrator>(*vk_ctx_, mcfg.max_blocks);
+  if (esdf_mode_ == "3d") {
+    esdf_int_ = std::make_unique<gpu::VulkanEsdfIntegrator>(*vk_ctx_, mcfg.max_blocks);
+  }
   mesh_ext_ = std::make_unique<gpu::VulkanMeshExtractor>(*vk_ctx_, mcfg.max_blocks, 524288u);
   dyn_layer_ = std::make_unique<gpu::VulkanDynamicLayer>(*vk_ctx_, mcfg.max_blocks);
 
   RCLCPP_INFO(
       get_logger(),
-      "qublox_node initialized on Vulkan device [%s] (voxel=%.3fm, mode=%s, esdf=%s, global_frame=%s)",
+      "qublox_node initialized on Vulkan device [%s] (voxel=%.3fm, max_blocks=%u, mode=%s, esdf=%s, global_frame=%s)",
       vk_ctx_->device_info().device_name.c_str(),
       voxel_size_,
+      mcfg.max_blocks,
       mapping_type_.c_str(),
       esdf_mode_.c_str(),
       global_frame_.c_str());
 
   tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+
+  cb_group_sensor_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  cb_group_esdf_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  cb_group_mesh_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+
+  rclcpp::SubscriptionOptions sensor_sub_opts;
+  sensor_sub_opts.callback_group = cb_group_sensor_;
 
   // Matches upstream nvblox_sim.yaml: input_qos="DEFAULT" (RELIABLE) for Isaac Sim,
   // or "SENSOR_DATA" (BEST_EFFORT) for real cameras; keep_last(1) prevents stale queue buildup.
@@ -67,16 +77,16 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
           : rclcpp::QoS(rclcpp::KeepLast(1)).reliable();
   sub_cam_info_ = this->create_subscription<sensor_msgs::msg::CameraInfo>(
       "camera_0/depth/camera_info", sensor_qos,
-      std::bind(&QubloxNode::on_camera_info, this, std::placeholders::_1));
+      std::bind(&QubloxNode::on_camera_info, this, std::placeholders::_1), sensor_sub_opts);
   sub_depth_ = this->create_subscription<sensor_msgs::msg::Image>(
       "camera_0/depth/image", sensor_qos,
-      std::bind(&QubloxNode::on_depth_image, this, std::placeholders::_1));
+      std::bind(&QubloxNode::on_depth_image, this, std::placeholders::_1), sensor_sub_opts);
   sub_color_ = this->create_subscription<sensor_msgs::msg::Image>(
       "camera_0/color/image", sensor_qos,
-      std::bind(&QubloxNode::on_color_image, this, std::placeholders::_1));
+      std::bind(&QubloxNode::on_color_image, this, std::placeholders::_1), sensor_sub_opts);
   sub_mask_ = this->create_subscription<sensor_msgs::msg::Image>(
       "camera_0/mask/image", sensor_qos,
-      std::bind(&QubloxNode::on_mask_image, this, std::placeholders::_1));
+      std::bind(&QubloxNode::on_mask_image, this, std::placeholders::_1), sensor_sub_opts);
 
   pub_static_slice_ =
       this->create_publisher<qublox_msgs::msg::DistanceMapSlice>("~/static_map_slice", 10);
@@ -105,18 +115,20 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
     const auto period = std::chrono::duration<double>(1.0 / update_esdf_rate_hz_);
     timer_esdf_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_esdf_timer, this));
+        std::bind(&QubloxNode::on_esdf_timer, this),
+        cb_group_esdf_);
   }
   if (update_mesh_rate_hz_ > 0.0f) {
     const auto period = std::chrono::duration<double>(1.0 / update_mesh_rate_hz_);
     timer_mesh_ = this->create_wall_timer(
         std::chrono::duration_cast<std::chrono::milliseconds>(period),
-        std::bind(&QubloxNode::on_mesh_timer, this));
+        std::bind(&QubloxNode::on_mesh_timer, this),
+        cb_group_mesh_);
   }
 }
 
 void QubloxNode::on_camera_info(const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg) {
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
+  std::lock_guard<std::mutex> lock(sensor_mutex_);
   latest_camera_ = camera_from_ros(*msg);
 }
 
@@ -125,7 +137,7 @@ void QubloxNode::on_color_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
   if (!color_image_from_ros(*msg, color)) {
     return;
   }
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
+  std::lock_guard<std::mutex> lock(sensor_mutex_);
   latest_color_ = std::move(color);
 }
 
@@ -134,7 +146,7 @@ void QubloxNode::on_mask_image(const sensor_msgs::msg::Image::ConstSharedPtr& ms
   if (!mask_image_from_ros(*msg, mask)) {
     return;
   }
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
+  std::lock_guard<std::mutex> lock(sensor_mutex_);
   latest_mask_ = std::move(mask);
 }
 
@@ -146,10 +158,12 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
     return;
   }
 
+  // Non-blocking TF lookup (0ms timeout) so depth callback never stalls the executor;
+  // falls back immediately to latest available transform (TimePointZero).
   geometry_msgs::msg::TransformStamped tf_stamped;
   try {
     tf_stamped = tf_buffer_->lookupTransform(
-        global_frame_, msg->header.frame_id, msg->header.stamp, rclcpp::Duration::from_seconds(0.05));
+        global_frame_, msg->header.frame_id, msg->header.stamp);
   } catch (const tf2::TransformException&) {
     try {
       tf_stamped = tf_buffer_->lookupTransform(
@@ -164,104 +178,132 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 
   const Transform T_L_C = transform_from_ros(tf_stamped);
 
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
-  if (!latest_camera_.has_value()) {
+  // Snapshot latest camera/color/mask without blocking on gpu_mutex_.
+  std::optional<Camera> cam_opt;
+  std::optional<ColorImage> color_copy;
+  std::optional<MaskImage> mask_copy;
+  {
+    std::lock_guard<std::mutex> slock(sensor_mutex_);
+    cam_opt = latest_camera_;
+    if (latest_color_.has_value() &&
+        latest_color_->width == depth.width && latest_color_->height == depth.height) {
+      color_copy = latest_color_;
+    }
+    if (mapping_type_ == "dynamic" && latest_mask_.has_value() &&
+        latest_mask_->width == depth.width && latest_mask_->height == depth.height) {
+      mask_copy = latest_mask_;
+    }
+  }
+  if (!cam_opt.has_value()) {
     return;
   }
-  const Camera cam = *latest_camera_;
+
+  const Camera cam = *cam_opt;
   const bool is_dynamic = (mapping_type_ == "dynamic");
-  const MaskImage* mask_ptr =
-      (is_dynamic && latest_mask_.has_value() &&
-       latest_mask_->width == depth.width && latest_mask_->height == depth.height)
-          ? &(*latest_mask_)
-          : nullptr;
+  const MaskImage* mask_ptr = mask_copy.has_value() ? &(*mask_copy) : nullptr;
 
-  mapper_->integrate_depth(depth, cam, T_L_C, mask_ptr);
+  {
+    std::lock_guard<std::mutex> lock(gpu_mutex_);
+    mapper_->integrate_depth(depth, cam, T_L_C, mask_ptr);
 
-  // Throttle color integration to integrate_color_rate_hz_ (upstream nvblox_base.yaml: 5.0 Hz).
-  if (integrate_color_rate_hz_ > 0.0f && latest_color_.has_value() &&
-      latest_color_->width == depth.width && latest_color_->height == depth.height) {
-    const auto now_tp = std::chrono::steady_clock::now();
-    const double dt_s = std::chrono::duration<double>(now_tp - last_color_integ_time_).count();
-    if (last_color_integ_time_.time_since_epoch().count() == 0 ||
-        dt_s >= (1.0 / static_cast<double>(integrate_color_rate_hz_))) {
-      mapper_->integrate_color(*latest_color_, depth, cam, T_L_C, mask_ptr);
-      last_color_integ_time_ = now_tp;
+    // Throttle color integration to integrate_color_rate_hz_ (upstream nvblox_base.yaml: 5.0 Hz).
+    if (integrate_color_rate_hz_ > 0.0f && color_copy.has_value()) {
+      const auto now_tp = std::chrono::steady_clock::now();
+      const double dt_s = std::chrono::duration<double>(now_tp - last_color_integ_time_).count();
+      if (last_color_integ_time_.time_since_epoch().count() == 0 ||
+          dt_s >= (1.0 / static_cast<double>(integrate_color_rate_hz_))) {
+        mapper_->integrate_color(*color_copy, depth, cam, T_L_C, mask_ptr);
+        last_color_integ_time_ = now_tp;
+      }
+    }
+
+    if (is_dynamic) {
+      dyn_layer_->integrate_dynamic_occupancy(*mapper_, true);
+    }
+
+    ++integrated_frames_;
+    if ((decay_radius_m_ > 0.0f || max_age_frames_ > 0) && (integrated_frames_ % 30 == 0)) {
+      mapper_->decay_blocks(T_L_C.t, decay_radius_m_, static_cast<uint32_t>(max_age_frames_));
     }
   }
 
-  if (is_dynamic) {
-    dyn_layer_->integrate_dynamic_occupancy(*mapper_, true);
-  }
-
   if (pub_depth_overlay_->get_subscription_count() > 0u) {
-    pub_depth_overlay_->publish(
-        depth_mask_overlay_to_ros(depth, mask_ptr, msg->header, max_integration_distance_m_));
-  }
-
-  ++integrated_frames_;
-  if ((decay_radius_m_ > 0.0f || max_age_frames_ > 0) && (integrated_frames_ % 30 == 0)) {
-    mapper_->decay_blocks(T_L_C.t, decay_radius_m_, static_cast<uint32_t>(max_age_frames_));
+    pub_depth_overlay_->publish(depth_mask_overlay_to_ros(
+        depth, mask_ptr, msg->header, max_integration_distance_m_));
   }
 }
 
 void QubloxNode::on_esdf_timer() {
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
-  if (integrated_frames_ == 0 || mapper_->allocated_block_count() == 0u) {
-    return;
-  }
-
   cpu_ref::EsdfIntegratorConfig ecfg{};
   ecfg.slice_min_z_m = esdf_slice_min_height_;
   ecfg.slice_max_z_m = esdf_slice_max_height_;
 
+  const bool use_dyn = (mapping_type_ == "dynamic");
+  const bool need_static =
+      (pub_static_slice_->get_subscription_count() > 0u ||
+       pub_static_esdf_pc_->get_subscription_count() > 0u);
+  const bool need_dyn_layer = (use_dyn && pub_dynamic_occ_layer_->get_subscription_count() > 0u);
+
+  EsdfSlice2D static_slice{};
+  EsdfSlice2D combined_slice{};
+  std::vector<Vec3f> dyn_pts;
+  bool has_static = false;
+
+  {
+    std::lock_guard<std::mutex> lock(gpu_mutex_);
+    if (integrated_frames_ == 0 || mapper_->allocated_block_count() == 0u) {
+      return;
+    }
+    if (use_dyn) {
+      dyn_layer_->decay_dynamic_occupancy(*mapper_);
+    }
+    if (esdf_mode_ == "3d") {
+      if (use_dyn) {
+        dyn_layer_->compute_combined_esdf_3d(*mapper_, *esdf_int_, ecfg, 12u);
+      } else {
+        esdf_int_->compute_esdf_3d(*mapper_, ecfg, 12u);
+      }
+      combined_slice = esdf_int_->extract_slice_2d(*mapper_, ecfg);
+      if (need_static) {
+        static_slice = combined_slice;
+        has_static = true;
+      }
+    } else {
+      if (use_dyn) {
+        if (need_static) {
+          static_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
+          has_static = true;
+        }
+        combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, true);
+      } else {
+        combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
+        if (need_static) {
+          static_slice = combined_slice;
+          has_static = true;
+        }
+      }
+    }
+    if (need_dyn_layer) {
+      dyn_layer_->extract_dynamic_occupied_points(*mapper_, dyn_pts);
+    }
+    last_esdf_frame_ = integrated_frames_;
+  }
+
+  // Serialize and publish outside gpu_mutex_ so depth integration never starves!
   std_msgs::msg::Header header{};
   header.stamp = this->now();
   header.frame_id = global_frame_;
 
-  const bool use_dyn = (mapping_type_ == "dynamic");
-  if (use_dyn) {
-    dyn_layer_->decay_dynamic_occupancy(*mapper_);
-  }
-  EsdfSlice2D combined_slice{};
-  if (esdf_mode_ == "3d") {
-    if (use_dyn) {
-      dyn_layer_->compute_combined_esdf_3d(*mapper_, *esdf_int_, ecfg, 12u);
-    } else {
-      esdf_int_->compute_esdf_3d(*mapper_, ecfg, 12u);
+  if (has_static) {
+    if (pub_static_slice_->get_subscription_count() > 0u) {
+      pub_static_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
     }
-    combined_slice = esdf_int_->extract_slice_2d(*mapper_, ecfg);
-    auto msg = slice_to_ros(combined_slice, header, esdf_slice_height_);
-    pub_static_slice_->publish(msg);
-    pub_combined_slice_->publish(msg);
-  } else {
-    if (use_dyn) {
-      if (pub_static_slice_->get_subscription_count() > 0u ||
-          pub_static_esdf_pc_->get_subscription_count() > 0u) {
-        const auto static_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
-        if (pub_static_slice_->get_subscription_count() > 0u) {
-          pub_static_slice_->publish(slice_to_ros(static_slice, header, esdf_slice_height_));
-        }
-        if (pub_static_esdf_pc_->get_subscription_count() > 0u) {
-          pub_static_esdf_pc_->publish(
-              slice_to_pointcloud2(static_slice, header, esdf_slice_height_));
-        }
-      }
-      combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, true);
-      pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
-    } else {
-      combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
-      if (pub_static_slice_->get_subscription_count() > 0u) {
-        pub_static_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
-      }
-      if (pub_static_esdf_pc_->get_subscription_count() > 0u) {
-        pub_static_esdf_pc_->publish(
-            slice_to_pointcloud2(combined_slice, header, esdf_slice_height_));
-      }
-      pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
+    if (pub_static_esdf_pc_->get_subscription_count() > 0u) {
+      pub_static_esdf_pc_->publish(
+          slice_to_pointcloud2(static_slice, header, esdf_slice_height_));
     }
   }
-
+  pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
   if (pub_esdf_grid_->get_subscription_count() > 0u) {
     pub_esdf_grid_->publish(slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_));
   }
@@ -269,45 +311,61 @@ void QubloxNode::on_esdf_timer() {
     pub_combined_esdf_pc_->publish(
         slice_to_pointcloud2(combined_slice, header, esdf_slice_height_));
   }
-  if (use_dyn && pub_dynamic_occ_layer_->get_subscription_count() > 0u) {
-    std::vector<Vec3f> dyn_pts;
-    dyn_layer_->extract_dynamic_occupied_points(*mapper_, dyn_pts);
+  if (need_dyn_layer) {
     pub_dynamic_occ_layer_->publish(dynamic_voxels_to_layer(
         dyn_pts, voxel_size_, block_size_from_voxel_size(voxel_size_), header));
   }
 }
 
 void QubloxNode::on_mesh_timer() {
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
-  if (integrated_frames_ == 0 || mapper_->allocated_block_count() == 0u) {
-    return;
-  }
-
-  // Incremental block-wise meshing (upstream nvblox BlocksToUpdateTracker + integrateBlocksGPU).
-  const auto dirty_slots = mapper_->consume_mesh_dirty_slots();
-  if (dirty_slots.empty()) {
-    return;
-  }
-
   std::vector<gpu::MeshBlockData> dirty_blocks;
-  const auto stats = mesh_ext_->extract_blocks_incremental(*mapper_, dirty_slots, dirty_blocks);
-  if (stats.active_blocks == 0u) {
-    return;
+  io::TriangleMesh full_mesh{};
+  bool new_sub = false;
+  bool emit_marker = false;
+
+  {
+    std::lock_guard<std::mutex> lock(gpu_mutex_);
+    if (integrated_frames_ == 0 || mapper_->allocated_block_count() == 0u) {
+      return;
+    }
+
+    const size_t mesh_subs = pub_mesh_->get_subscription_count();
+    new_sub = (mesh_subs > last_mesh_sub_count_);
+    last_mesh_sub_count_ = mesh_subs;
+
+    std::vector<uint32_t> target_slots;
+    if (new_sub) {
+      RCLCPP_INFO(get_logger(), "Got a new mesh subscriber, sending entire map.");
+      mapper_->consume_mesh_dirty_slots();
+      target_slots = mapper_->collect_active_slots();
+    } else {
+      target_slots = mapper_->consume_mesh_dirty_slots();
+    }
+    if (target_slots.empty()) {
+      return;
+    }
+
+    const auto stats = mesh_ext_->extract_blocks_incremental(*mapper_, target_slots, dirty_blocks);
+    if (stats.active_blocks == 0u) {
+      return;
+    }
+
+    if (pub_mesh_marker_->get_subscription_count() > 0u) {
+      mesh_ext_->extract_mesh(*mapper_, full_mesh);
+      emit_marker = !full_mesh.vertices.empty();
+    }
   }
 
+  // Serialize and publish outside gpu_mutex_!
   std_msgs::msg::Header header{};
   header.stamp = this->now();
   header.frame_id = global_frame_;
 
   pub_mesh_->publish(
-      mesh_blocks_to_ros(dirty_blocks, header, block_size_from_voxel_size(voxel_size_), false));
+      mesh_blocks_to_ros(dirty_blocks, header, block_size_from_voxel_size(voxel_size_), new_sub));
 
-  if (pub_mesh_marker_->get_subscription_count() > 0u) {
-    io::TriangleMesh full_mesh{};
-    mesh_ext_->extract_mesh(*mapper_, full_mesh);
-    if (!full_mesh.vertices.empty()) {
-      pub_mesh_marker_->publish(mesh_to_marker(full_mesh, header));
-    }
+  if (emit_marker) {
+    pub_mesh_marker_->publish(mesh_to_marker(full_mesh, header));
   }
 }
 

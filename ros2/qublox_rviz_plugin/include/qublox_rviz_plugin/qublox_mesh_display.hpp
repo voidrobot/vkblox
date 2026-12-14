@@ -55,8 +55,8 @@ class QubloxMeshDisplay : public rviz_common::MessageFilterDisplay<qublox_msgs::
 
   std::string material_name_;
   Ogre::MaterialPtr material_;
+  float block_size_m_ = 0.4f;
   std::unordered_map<BlockKey, Ogre::ManualObject*, BlockKeyHash> block_objects_;
-  std::unordered_map<BlockKey, qublox_msgs::msg::MeshBlock, BlockKeyHash> block_cache_;
 };
 
 }  // namespace qublox::rviz

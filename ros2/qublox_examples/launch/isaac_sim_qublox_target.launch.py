@@ -57,7 +57,7 @@ def generate_launch_description():
                 "esdf_slice_max_height": 0.65,
                 "esdf_slice_height": 0.25,
                 "integrate_color_rate_hz": 5.0,
-                "update_esdf_rate_hz": 10.0,
+                "update_esdf_rate_hz": 5.0,
                 "update_mesh_rate_hz": 5.0,
                 "use_sim_time": use_sim_time,
             }],

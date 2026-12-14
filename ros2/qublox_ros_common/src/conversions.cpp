@@ -443,7 +443,7 @@ sensor_msgs::msg::Image depth_mask_overlay_to_ros(
     uint8_t g = 0u;
     if (std::isfinite(d) && d > 0.0f) {
       const float norm = (d * inv_max > 1.0f) ? 1.0f : (d * inv_max);
-      g = static_cast<uint8_t>((1.0f - norm) * 255.0f);
+      g = static_cast<uint8_t>(norm * 255.0f);
     }
     const bool masked = has_mask && (mask->data[i] != 0u);
     if (masked) {
