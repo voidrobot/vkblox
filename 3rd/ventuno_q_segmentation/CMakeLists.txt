@@ -16,6 +16,11 @@ find_package(std_msgs REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(qrb_ros_tensor_list_msgs QUIET)
 
+find_path(TFLITE_C_INCLUDE_DIR NAMES tensorflow/lite/c/c_api.h)
+find_path(QNN_TFLITE_DELEGATE_INCLUDE_DIR NAMES QNN/TFLiteDelegate/QnnTFLiteDelegate.h)
+find_library(TFLITE_C_LIBRARY NAMES tensorflowlite_c)
+find_library(QNN_TFLITE_DELEGATE_LIBRARY NAMES QnnTFLiteDelegate)
+
 # Pure C++ YOLOv8n-seg codec (no ROS dependency)
 add_library(yolov8_seg_codec STATIC
   src/yolov8_seg_codec.cpp
@@ -36,7 +41,7 @@ target_include_directories(ventuno_q_segmentation_component PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(ventuno_q_segmentation_component yolov8_seg_codec)
+target_link_libraries(ventuno_q_segmentation_component yolov8_seg_codec ${CMAKE_DL_LIBS})
 ament_target_dependencies(ventuno_q_segmentation_component
   rclcpp
   rclcpp_components
@@ -48,6 +53,19 @@ if(qrb_ros_tensor_list_msgs_FOUND)
   ament_target_dependencies(ventuno_q_segmentation_component qrb_ros_tensor_list_msgs)
 else()
   target_compile_definitions(ventuno_q_segmentation_component PUBLIC VKBLOX_HAS_QRB_TENSOR_MSGS=0)
+endif()
+if(TFLITE_C_INCLUDE_DIR AND QNN_TFLITE_DELEGATE_INCLUDE_DIR AND TFLITE_C_LIBRARY AND QNN_TFLITE_DELEGATE_LIBRARY)
+  target_compile_definitions(ventuno_q_segmentation_component PUBLIC VKBLOX_HAS_TFLITE_QNN=1)
+  target_include_directories(ventuno_q_segmentation_component PRIVATE
+    ${TFLITE_C_INCLUDE_DIR}
+    ${QNN_TFLITE_DELEGATE_INCLUDE_DIR}
+  )
+  target_link_libraries(ventuno_q_segmentation_component
+    ${TFLITE_C_LIBRARY}
+    ${QNN_TFLITE_DELEGATE_LIBRARY}
+  )
+else()
+  target_compile_definitions(ventuno_q_segmentation_component PUBLIC VKBLOX_HAS_TFLITE_QNN=0)
 endif()
 target_compile_options(ventuno_q_segmentation_component PRIVATE -Wall -Wextra -Wpedantic)
 

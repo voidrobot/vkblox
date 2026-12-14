@@ -97,7 +97,7 @@ ensure_ros_container() {
   local cid
   cid="$(get_service_cid "${service}")"
   if [[ -z "${cid}" ]]; then
-    echo "[demo] Starting persistent ROS container '${service}' (DDS=${VKBLOX_DDS_PROFILE:-fastdds_udp.xml})..."
+    echo "[demo] Starting persistent ROS container '${service}' (DDS=${VKBLOX_DDS_PROFILE:-fastdds_udp.xml})..." >&2
     docker compose -f "${COMPOSE_FILE}" "${profile_args[@]}" up -d "${service}" >/dev/null
     cid="$(get_service_cid "${service}")"
   fi
@@ -444,8 +444,8 @@ cmd_full_stack() {
   local do_reset="False"
   local enable_rviz="True"
   local x11_forward="False"
-  local seg_backend="qrb_ros"
-  local model_path=""
+  local seg_backend="tflite_qnn"
+  local model_path="/home/arduino/models/yolov8n-seg-int8.tflite"
   local launch_qrb="False"
   local extra_args=()
 

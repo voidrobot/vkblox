@@ -104,10 +104,16 @@ void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
+  // Upstream nvblox projective_color_integrator_impl.cuh: weight color measurements by
+  // inverse-square distance so close, sharp observations dominate far oblique ones.
+  float w_meas = evaluate_weighting_function(fp.map_params.z, d_meas, p_c.z, trunc_dist);
+  if (w_meas <= 0.0) {
+    return;
+  }
+
   ColorChunkRef color_chunk = color_chunks.chunks[cidx];
   uvec2 cv = color_chunk.voxels[vox_off];
   float w_old = uintBitsToFloat(cv.y);
-  float alpha = clamp(fp.integ_params2.z, 0.0, 1.0);
 
   // Upstream nvblox interpolation_2d_impl.h L153-187: bilinear color sampling at u_px - (0.5, 0.5).
   float u_adj = uf - 0.5;
@@ -127,15 +133,19 @@ void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
   vec3 c_new = mix(mix(c00, c10, du), mix(c01, c11, du), dv);
 
   vec4 c_out;
+  float w_new;
   if (w_old <= 0.0) {
     c_out = vec4(c_new, 1.0);
+    w_new = min(w_meas, fp.integ_params2.x);
   } else {
     vec4 c_old = unpackUnorm4x8(cv.x);
-    c_out = vec4(mix(c_old.rgb, c_new, alpha), 1.0);
+    float w_sum = w_old + w_meas;
+    c_out = vec4((c_old.rgb * w_old + c_new * w_meas) / w_sum, 1.0);
+    w_new = min(w_sum, fp.integ_params2.x);
   }
 
   cv.x = packUnorm4x8(c_out);
-  cv.y = floatBitsToUint(min(w_old + alpha, fp.integ_params2.x));
+  cv.y = floatBitsToUint(w_new);
   color_chunk.voxels[vox_off] = cv;
 }
 

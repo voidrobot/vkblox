@@ -687,10 +687,20 @@ double VulkanTsdfMapper::integrate_color(const ColorImage& color, const DepthIma
     throw std::runtime_error("Input color/depth image exceeds configured max_image dimensions.");
   }
   const bool has_mask = (dynamic_mask != nullptr && !dynamic_mask->empty());
-  const bool pose_changed = !has_last_depth_pose_ ||
-                            std::abs(T_L_C.t.x - last_depth_pose_.t.x) > 1e-3f ||
-                            std::abs(T_L_C.t.y - last_depth_pose_.t.y) > 1e-3f ||
-                            std::abs(T_L_C.t.z - last_depth_pose_.t.z) > 1e-3f;
+  bool pose_changed = !has_last_depth_pose_ ||
+                      std::abs(T_L_C.t.x - last_depth_pose_.t.x) > 1e-3f ||
+                      std::abs(T_L_C.t.y - last_depth_pose_.t.y) > 1e-3f ||
+                      std::abs(T_L_C.t.z - last_depth_pose_.t.z) > 1e-3f;
+  if (!pose_changed) {
+    for (int r = 0; r < 3 && !pose_changed; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        if (std::abs(T_L_C.R.m[r][c] - last_depth_pose_.R.m[r][c]) > 1e-3f) {
+          pose_changed = true;
+          break;
+        }
+      }
+    }
+  }
 
   if (pose_changed && !depth.empty()) {
     // Recompute visible blocks for the color camera pose when it differs from the last depth pose.
@@ -749,6 +759,15 @@ double VulkanTsdfMapper::integrate_color(const ColorImage& color, const DepthIma
       {&buf_color_, &buf_depth_, &buf_mask_, &buf_visible_slots_, &buf_block_meta_,
        &tsdf_pool_.chunk_ptrs_buffer(), &color_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
       nullptr, 0u, last_visible_count_, 1u, 1u);
+
+  // Mark color-updated slots as mesh-dirty so freshly colored blocks replace initial gray meshes.
+  const auto* vis = static_cast<const uint32_t*>(buf_visible_slots_.mapped);
+  for (uint32_t i = 0u; i < last_visible_count_; ++i) {
+    const uint32_t s = vis[i];
+    if (s < capacity_blocks_) {
+      mesh_dirty_flags_[s] = 1u;
+    }
+  }
   return (t.gpu_ms >= 0.0) ? t.gpu_ms : t.host_ms;
 }
 

@@ -255,7 +255,7 @@ void VkbloxNode::on_color_image(size_t cam_idx,
   std::lock_guard<std::mutex> lock(sensor_mutex_);
   auto& q = camera_streams_[cam_idx].color_queue;
   q.push_back(TimedColor{rclcpp::Time(msg->header.stamp), msg->header.frame_id, std::move(color)});
-  while (static_cast<int>(q.size()) > max_input_queue_length_) {
+  while (static_cast<int>(q.size()) > max_input_queue_length_ * 2) {
     q.pop_front();
   }
 }
@@ -305,7 +305,7 @@ void VkbloxNode::on_lidar_pointcloud(const sensor_msgs::msg::PointCloud2::ConstS
 std::shared_ptr<const MaskImage> VkbloxNode::find_matching_mask_locked(
     const CameraStream& stream, const rclcpp::Time& stamp) const {
   std::shared_ptr<const MaskImage> best;
-  double best_dt = 0.25;
+  double best_dt = 0.02;
   for (const auto& m : stream.mask_queue) {
     const double dt = std::abs((m.stamp - stamp).seconds());
     if (dt <= best_dt) {
@@ -319,7 +319,7 @@ std::shared_ptr<const MaskImage> VkbloxNode::find_matching_mask_locked(
 std::shared_ptr<const DepthImage> VkbloxNode::find_matching_depth_locked(
     const CameraStream& stream, const rclcpp::Time& stamp) const {
   std::shared_ptr<const DepthImage> best;
-  double best_dt = 0.15;
+  double best_dt = 0.03;
   for (const auto& d : stream.recent_depths) {
     const double dt = std::abs((d.stamp - stamp).seconds());
     if (dt <= best_dt) {
@@ -344,49 +344,124 @@ void VkbloxNode::on_process_queues_timer() {
     }
     const Camera cam = *cam_opt;
 
-    // 1. Drain ready depth frames whose exact-timestamp TF is available (no TimePointZero
-    // fallback).
-    while (true) {
-      TimedDepth item{};
+    // 1. Single-lock snapshot-drain of BOTH ready depth and ready color frames.
+    // Extracting both under the same sensor_mutex_ lock (before running GPU depth integration)
+    // prevents newly arriving color frames from evicting matching depth-paired colors while
+    // GPU depth integration is in flight.
+    struct ReadyDepth {
+      TimedDepth item;
       std::shared_ptr<const MaskImage> mask_ref;
       geometry_msgs::msg::TransformStamped tf_stamped;
-      bool found = false;
-
-      {
-        std::lock_guard<std::mutex> slock(sensor_mutex_);
-        auto& st = camera_streams_[ci];
-        for (auto it = st.depth_queue.begin(); it != st.depth_queue.end(); ++it) {
-          if (tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
-                                       tf2::durationFromSec(0.0))) {
-            try {
-              tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
-            } catch (const tf2::TransformException&) {
-              continue;
+    };
+    struct ReadyColor {
+      TimedColor item;
+      std::shared_ptr<const DepthImage> depth_ref;
+      std::shared_ptr<const MaskImage> mask_ref;
+      geometry_msgs::msg::TransformStamped tf_stamped;
+    };
+    std::vector<ReadyDepth> ready_depths;
+    std::vector<ReadyColor> ready_colors;
+    {
+      std::lock_guard<std::mutex> slock(sensor_mutex_);
+      auto& st = camera_streams_[ci];
+      const bool mask_active =
+          is_dynamic && (st.sub_mask && st.sub_mask->get_publisher_count() > 0u);
+      const bool has_any_mask = !st.mask_queue.empty();
+      const rclcpp::Time newest_mask_stamp =
+          has_any_mask ? st.mask_queue.back().stamp : rclcpp::Time(0, 0, RCL_ROS_TIME);
+      ready_depths.reserve(st.depth_queue.size());
+      for (auto it = st.depth_queue.begin(); it != st.depth_queue.end();) {
+        if (!tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
+                                      tf2::durationFromSec(0.0))) {
+          ++it;
+          continue;
+        }
+        std::shared_ptr<const MaskImage> mask_ref;
+        if (is_dynamic) {
+          auto m = find_matching_mask_locked(st, it->stamp);
+          if (m && m->width == it->image->width && m->height == it->image->height) {
+            mask_ref = std::move(m);
+          } else if (mask_active) {
+            if (has_any_mask && (newest_mask_stamp - it->stamp).seconds() > 0.02) {
+              // A newer mask already arrived; drop this unmasked depth frame instead of
+              // baking unmasked dynamic objects into the static TSDF.
+              it = st.depth_queue.erase(it);
+            } else {
+              // Wait for NPU segmentation mask with matching timestamp to arrive.
+              ++it;
             }
-            item = std::move(*it);
-            st.depth_queue.erase(st.depth_queue.begin(), std::next(it));
-            if (is_dynamic) {
-              auto m = find_matching_mask_locked(st, item.stamp);
-              if (m && m->width == item.image->width && m->height == item.image->height) {
-                mask_ref = std::move(m);
-              }
-            }
-            st.recent_depths.push_back(item);
-            while (static_cast<int>(st.recent_depths.size()) > max_input_queue_length_) {
-              st.recent_depths.pop_front();
-            }
-            found = true;
-            break;
+            continue;
           }
         }
-      }
-      if (!found) {
-        break;
+        geometry_msgs::msg::TransformStamped tf_stamped;
+        try {
+          tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
+        } catch (const tf2::TransformException&) {
+          ++it;
+          continue;
+        }
+        TimedDepth item = std::move(*it);
+        it = st.depth_queue.erase(it);
+        st.recent_depths.push_back(item);
+        while (static_cast<int>(st.recent_depths.size()) > max_input_queue_length_ * 2) {
+          st.recent_depths.pop_front();
+        }
+        ready_depths.push_back(ReadyDepth{std::move(item), std::move(mask_ref), tf_stamped});
       }
 
-      const Transform T_L_C = transform_from_ros(tf_stamped);
+      if (integrate_color_rate_hz_ > 0.0f) {
+        ready_colors.reserve(st.color_queue.size());
+        for (auto it = st.color_queue.begin(); it != st.color_queue.end();) {
+          if (!tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
+                                        tf2::durationFromSec(0.0))) {
+            ++it;
+            continue;
+          }
+          auto d = find_matching_depth_locked(st, it->stamp);
+          if (!d || d->width != it->image->width || d->height != it->image->height) {
+            // If a newer depth has already been integrated, this color frame's depth was dropped.
+            if (!st.recent_depths.empty() &&
+                (st.recent_depths.back().stamp - it->stamp).seconds() > 0.05) {
+              it = st.color_queue.erase(it);
+            } else {
+              ++it;
+            }
+            continue;
+          }
+          std::shared_ptr<const MaskImage> mask_ref;
+          if (is_dynamic) {
+            auto m = find_matching_mask_locked(st, it->stamp);
+            if (m && m->width == it->image->width && m->height == it->image->height) {
+              mask_ref = std::move(m);
+            } else if (mask_active) {
+              if (has_any_mask && (newest_mask_stamp - it->stamp).seconds() > 0.02) {
+                it = st.color_queue.erase(it);
+              } else {
+                ++it;
+              }
+              continue;
+            }
+          }
+          geometry_msgs::msg::TransformStamped tf_stamped;
+          try {
+            tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
+          } catch (const tf2::TransformException&) {
+            ++it;
+            continue;
+          }
+          TimedColor item = std::move(*it);
+          it = st.color_queue.erase(it);
+          ready_colors.push_back(
+              ReadyColor{std::move(item), std::move(d), std::move(mask_ref), tf_stamped});
+        }
+      }
+    }
+
+    for (const auto& rd : ready_depths) {
+      const auto& item = rd.item;
+      const Transform T_L_C = transform_from_ros(rd.tf_stamped);
       const DepthImage& depth = *item.image;
-      const MaskImage* mask_ptr = mask_ref.get();
+      const MaskImage* mask_ptr = rd.mask_ref.get();
 
       {
         std::lock_guard<std::mutex> lock(gpu_mutex_);
@@ -422,52 +497,12 @@ void VkbloxNode::on_process_queues_timer() {
       }
     }
 
-    // 2. Drain ready color frames independently with their own exact-timestamp TF and matched
-    // depth.
-    if (integrate_color_rate_hz_ > 0.0f) {
+    // 2. Integrate snapshot-drained color frames (rate-limited by integrate_color_rate_hz_).
+    if (integrate_color_rate_hz_ > 0.0f && !ready_colors.empty()) {
       const double min_period_s = 1.0 / static_cast<double>(integrate_color_rate_hz_);
-      while (true) {
-        TimedColor item{};
-        std::shared_ptr<const DepthImage> depth_ref;
-        std::shared_ptr<const MaskImage> mask_ref;
-        geometry_msgs::msg::TransformStamped tf_stamped;
-        bool found = false;
-
-        {
-          std::lock_guard<std::mutex> slock(sensor_mutex_);
-          auto& st = camera_streams_[ci];
-          for (auto it = st.color_queue.begin(); it != st.color_queue.end(); ++it) {
-            if (!tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
-                                          tf2::durationFromSec(0.0))) {
-              continue;
-            }
-            auto d = find_matching_depth_locked(st, it->stamp);
-            if (!d || d->width != it->image->width || d->height != it->image->height) {
-              continue;
-            }
-            try {
-              tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
-            } catch (const tf2::TransformException&) {
-              continue;
-            }
-            item = std::move(*it);
-            depth_ref = std::move(d);
-            st.color_queue.erase(st.color_queue.begin(), std::next(it));
-            if (is_dynamic) {
-              auto m = find_matching_mask_locked(st, item.stamp);
-              if (m && m->width == item.image->width && m->height == item.image->height) {
-                mask_ref = std::move(m);
-              }
-            }
-            found = true;
-            break;
-          }
-        }
-        if (!found) {
-          break;
-        }
-
-        auto& st = camera_streams_[ci];
+      auto& st = camera_streams_[ci];
+      for (const auto& rc : ready_colors) {
+        const auto& item = rc.item;
         if (st.has_last_color_integ_stamp) {
           const double dt_s = (item.stamp - st.last_color_integ_stamp).seconds();
           if (dt_s >= 0.0 && dt_s < min_period_s) {
@@ -475,11 +510,11 @@ void VkbloxNode::on_process_queues_timer() {
           }
         }
 
-        const Transform T_L_C = transform_from_ros(tf_stamped);
-        const MaskImage* mask_ptr = mask_ref.get();
+        const Transform T_L_C = transform_from_ros(rc.tf_stamped);
+        const MaskImage* mask_ptr = rc.mask_ref.get();
         {
           std::lock_guard<std::mutex> lock(gpu_mutex_);
-          mapper_->integrate_color(*item.image, *depth_ref, cam, T_L_C, mask_ptr);
+          mapper_->integrate_color(*item.image, *rc.depth_ref, cam, T_L_C, mask_ptr);
         }
         st.last_color_integ_stamp = item.stamp;
         st.has_last_color_integ_stamp = true;
@@ -494,35 +529,38 @@ void VkbloxNode::on_process_queues_timer() {
     }
   }
 
-  // 3. Drain ready 3D LiDAR point clouds with exact-timestamp TF gating.
+  // 3. Snapshot-drain ready 3D LiDAR point clouds with exact-timestamp TF gating.
   if (use_lidar_ && integrate_lidar_rate_hz_ > 0.0f) {
     const double min_period_s = 1.0 / static_cast<double>(integrate_lidar_rate_hz_);
-    while (true) {
-      TimedLidar item{};
+    struct ReadyLidar {
+      TimedLidar item;
       geometry_msgs::msg::TransformStamped tf_stamped;
-      bool found = false;
-
-      {
-        std::lock_guard<std::mutex> slock(sensor_mutex_);
-        for (auto it = lidar_queue_.begin(); it != lidar_queue_.end(); ++it) {
-          if (tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
-                                       tf2::durationFromSec(0.0))) {
-            try {
-              tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
-            } catch (const tf2::TransformException&) {
-              continue;
-            }
-            item = std::move(*it);
-            lidar_queue_.erase(lidar_queue_.begin(), std::next(it));
-            found = true;
-            break;
-          }
+    };
+    std::vector<ReadyLidar> ready_lidars;
+    {
+      std::lock_guard<std::mutex> slock(sensor_mutex_);
+      ready_lidars.reserve(lidar_queue_.size());
+      for (auto it = lidar_queue_.begin(); it != lidar_queue_.end();) {
+        if (!tf_buffer_->canTransform(global_frame_, it->frame_id, it->stamp,
+                                      tf2::durationFromSec(0.0))) {
+          ++it;
+          continue;
         }
+        geometry_msgs::msg::TransformStamped tf_stamped;
+        try {
+          tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
+        } catch (const tf2::TransformException&) {
+          ++it;
+          continue;
+        }
+        TimedLidar item = std::move(*it);
+        it = lidar_queue_.erase(it);
+        ready_lidars.push_back(ReadyLidar{std::move(item), tf_stamped});
       }
-      if (!found) {
-        break;
-      }
+    }
 
+    for (const auto& rl : ready_lidars) {
+      const auto& item = rl.item;
       if (has_last_lidar_integ_stamp_) {
         const double dt_s = (item.stamp - last_lidar_integ_stamp_).seconds();
         if (dt_s >= 0.0 && dt_s < min_period_s) {
@@ -530,7 +568,7 @@ void VkbloxNode::on_process_queues_timer() {
         }
       }
 
-      const Transform T_L_C = transform_from_ros(tf_stamped);
+      const Transform T_L_C = transform_from_ros(rl.tf_stamped);
       const DepthImage range_img = lidar_model_.pointcloud_to_depth_image(*item.points);
       {
         std::lock_guard<std::mutex> lock(gpu_mutex_);

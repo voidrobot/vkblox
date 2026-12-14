@@ -3,10 +3,14 @@
 
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -26,6 +30,7 @@ namespace ventuno_q_segmentation {
 class SegmentationNode : public rclcpp::Node {
  public:
   explicit SegmentationNode(const rclcpp::NodeOptions& options);
+  ~SegmentationNode() override;
 
  private:
   struct PendingFrame {
@@ -44,12 +49,46 @@ class SegmentationNode : public rclcpp::Node {
   void onQrbTensorList(qrb_ros_tensor_list_msgs::msg::TensorList::UniquePtr msg);
 #endif
 
+#if VKBLOX_HAS_TFLITE_QNN
+  void initTfliteQnnBackend(const std::string& model_path);
+  void tfliteWorkerLoop();
+  void cleanupTfliteQnnBackend();
+
+  void* tflite_model_ = nullptr;
+  void* tflite_options_ = nullptr;
+  void* tflite_delegate_ = nullptr;
+  void* tflite_interpreter_ = nullptr;
+
+  struct LatestFrame {
+    cv::Mat rgb;
+    std_msgs::msg::Header header;
+    bool need_overlay = false;
+    bool valid = false;
+  };
+  std::mutex worker_mutex_;
+  std::condition_variable worker_cv_;
+  LatestFrame latest_frame_;
+  std::atomic<bool> stop_worker_{false};
+  std::thread worker_thread_;
+#endif
+
+  struct QuantParam {
+    float scale = 1.0f;
+    int32_t zero_point = 0;
+  };
+
+  void loadTfliteQuantParams(const std::string& model_path);
+
   std::string backend_;
   int input_size_ = 640;
+  int mask_dilation_px_ = 4;
   InputLayout input_layout_ = InputLayout::kNHWC;
-  InputDtype input_dtype_ = InputDtype::kFloat32;
+  InputDtype input_dtype_ = InputDtype::kUint8;
   PostprocessConfig post_cfg_;
   std::string qrb_input_tensor_name_;
+  std::unordered_map<std::string, QuantParam> quant_by_name_;
+  std::vector<QuantParam> quant_by_index_;
+  std::atomic<int64_t> inference_sent_ns_{0};
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr mask_pub_;

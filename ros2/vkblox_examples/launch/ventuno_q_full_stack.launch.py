@@ -203,6 +203,7 @@ def generate_launch_description() -> LaunchDescription:
                 name="ventuno_q_segmentation_node",
                 parameters=[{
                     "backend": seg_backend,
+                    "model_path": seg_model_path,
                     "input_image_topic": input_image_topic,
                     "relay_image_topic": local_rgb_topic,
                     "output_mask_topic": mask_topic,
@@ -210,7 +211,7 @@ def generate_launch_description() -> LaunchDescription:
                     "target_classes": ["person"],
                     "input_size": 640,
                     "input_layout": "NHWC",
-                    "input_dtype": "float32",
+                    "input_dtype": "uint8",
                     "use_sim_time": use_sim_time,
                 }],
                 extra_arguments=ipc_extra,
@@ -249,23 +250,23 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("enable_segmentation", default_value="True"),
         DeclareLaunchArgument(
             "seg_backend",
-            default_value="qrb_ros",
-            description="ventuno_q_segmentation backend: qrb_ros | onnx | passthrough_empty",
+            default_value="tflite_qnn",
+            description="ventuno_q_segmentation backend: tflite_qnn | qrb_ros | passthrough_empty",
         ),
         DeclareLaunchArgument(
             "seg_model_path",
-            default_value="",
-            description="Path to yolov8n-seg model (.bin QNN context binary, .tflite, or .onnx).",
+            default_value="/home/arduino/models/yolov8n-seg-int8.tflite",
+            description="Path to yolov8n-seg model (.tflite QNN delegate or .bin QNN context binary).",
         ),
         DeclareLaunchArgument(
             "seg_backend_option",
-            default_value="/usr/lib/libQnnHtp.so",
-            description="QNN backend shared library path for qrb_ros_nn_inference.",
+            default_value="htp",
+            description="QNN backend option for qrb_ros_nn_inference ('htp' for .tflite, or libQnnHtp.so for .bin).",
         ),
         DeclareLaunchArgument(
             "launch_qrb_inference",
             default_value="False",
-            description="Load qrb_ros_nn_inference into the onboard ComposableNodeContainer.",
+            description="Load qrb_ros_nn_inference into perception_container (only for seg_backend:=qrb_ros).",
         ),
         DeclareLaunchArgument(
             "input_image_topic",
