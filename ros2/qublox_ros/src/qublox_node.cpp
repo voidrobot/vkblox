@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstring>
 #include "qublox_ros/qublox_node.hpp"
 
@@ -21,6 +22,12 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       static_cast<float>(this->declare_parameter<double>("esdf_slice_max_height", 1.0));
   esdf_slice_height_ =
       static_cast<float>(this->declare_parameter<double>("esdf_slice_height", 0.5));
+  esdf_integrator_min_weight_ =
+      static_cast<float>(this->declare_parameter<double>("esdf_integrator_min_weight", 0.1));
+  esdf_integrator_max_site_distance_vox_ = static_cast<float>(
+      this->declare_parameter<double>("esdf_integrator_max_site_distance_vox", 2.0));
+  mesh_integrator_min_weight_ =
+      static_cast<float>(this->declare_parameter<double>("mesh_integrator_min_weight", 0.1));
   update_esdf_rate_hz_ =
       static_cast<float>(this->declare_parameter<double>("update_esdf_rate_hz", 10.0));
   update_mesh_rate_hz_ =
@@ -29,6 +36,8 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       static_cast<float>(this->declare_parameter<double>("integrate_color_rate_hz", 5.0));
   decay_radius_m_ = static_cast<float>(this->declare_parameter<double>("decay_radius_m", 15.0));
   max_age_frames_ = this->declare_parameter<int>("max_age_frames", 0);
+  max_input_queue_length_ = std::max(
+      1, static_cast<int>(this->declare_parameter<int>("maximum_input_queue_length", 10)));
   input_qos_ = this->declare_parameter<std::string>("input_qos", "DEFAULT");
 
   const int max_blocks = this->declare_parameter<int>("max_blocks", 0);
@@ -68,18 +77,19 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
   cb_group_sensor_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  cb_group_process_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   cb_group_esdf_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   cb_group_mesh_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
   rclcpp::SubscriptionOptions sensor_sub_opts;
   sensor_sub_opts.callback_group = cb_group_sensor_;
 
-  // Matches upstream nvblox_sim.yaml: input_qos="DEFAULT" (RELIABLE) for Isaac Sim,
-  // or "SENSOR_DATA" (BEST_EFFORT) for real cameras; keep_last(1) prevents stale queue buildup.
+  // Matches upstream nvblox_node.cpp (kQueueSize = 10) and nvblox_sim.yaml (input_qos="DEFAULT").
+  const size_t qos_depth = static_cast<size_t>(max_input_queue_length_);
   rclcpp::QoS sensor_qos =
       (input_qos_ == "SENSOR_DATA")
-          ? rclcpp::SensorDataQoS().keep_last(1)
-          : rclcpp::QoS(rclcpp::KeepLast(1)).reliable();
+          ? rclcpp::SensorDataQoS().keep_last(qos_depth)
+          : rclcpp::QoS(rclcpp::KeepLast(qos_depth)).reliable();
   sub_cam_info_ = this->create_subscription<sensor_msgs::msg::CameraInfo>(
       "camera_0/depth/camera_info", sensor_qos,
       std::bind(&QubloxNode::on_camera_info, this, std::placeholders::_1), sensor_sub_opts);
@@ -137,6 +147,13 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
       "~/save_ply",
       std::bind(&QubloxNode::on_save_ply, this, std::placeholders::_1, std::placeholders::_2));
 
+  // Upstream nvblox_node.cpp tick() equivalent: 10 ms queue processor in its own callback group
+  // so sensor callbacks never block on GPU integration.
+  timer_process_queues_ = this->create_wall_timer(
+      std::chrono::milliseconds(10),
+      std::bind(&QubloxNode::on_process_queues_timer, this),
+      cb_group_process_);
+
   if (update_esdf_rate_hz_ > 0.0f) {
     const auto period = std::chrono::duration<double>(1.0 / update_esdf_rate_hz_);
     timer_esdf_ = this->create_wall_timer(
@@ -164,7 +181,10 @@ void QubloxNode::on_color_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
     return;
   }
   std::lock_guard<std::mutex> lock(sensor_mutex_);
-  latest_color_ = std::move(color);
+  color_queue_.push_back(TimedColor{rclcpp::Time(msg->header.stamp), msg->header.frame_id, std::move(color)});
+  while (static_cast<int>(color_queue_.size()) > max_input_queue_length_) {
+    color_queue_.pop_front();
+  }
 }
 
 void QubloxNode::on_mask_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
@@ -173,120 +193,221 @@ void QubloxNode::on_mask_image(const sensor_msgs::msg::Image::ConstSharedPtr& ms
     return;
   }
   std::lock_guard<std::mutex> lock(sensor_mutex_);
-  latest_mask_ = std::move(mask);
+  mask_queue_.push_back(TimedMask{rclcpp::Time(msg->header.stamp), std::move(mask)});
+  while (static_cast<int>(mask_queue_.size()) > max_input_queue_length_ * 2) {
+    mask_queue_.pop_front();
+  }
 }
 
 void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
-  DepthImage depth{};
-  if (!depth_image_from_ros(*msg, depth)) {
+  auto depth = std::make_shared<DepthImage>();
+  if (!depth_image_from_ros(*msg, *depth)) {
     RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 5000, "Unsupported depth encoding: %s", msg->encoding.c_str());
     return;
   }
+  std::lock_guard<std::mutex> lock(sensor_mutex_);
+  depth_queue_.push_back(TimedDepth{rclcpp::Time(msg->header.stamp), msg->header.frame_id, std::move(depth)});
+  while (static_cast<int>(depth_queue_.size()) > max_input_queue_length_) {
+    depth_queue_.pop_front();
+  }
+}
 
-  // Non-blocking TF lookup (0ms timeout) so depth callback never stalls the executor;
-  // falls back immediately to latest available transform (TimePointZero).
-  geometry_msgs::msg::TransformStamped tf_stamped;
-  try {
-    tf_stamped = tf_buffer_->lookupTransform(
-        global_frame_, msg->header.frame_id, msg->header.stamp);
-  } catch (const tf2::TransformException&) {
-    try {
-      tf_stamped = tf_buffer_->lookupTransform(
-          global_frame_, msg->header.frame_id, tf2::TimePointZero);
-    } catch (const tf2::TransformException& ex) {
-      RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 2000, "TF lookup failed (%s -> %s): %s",
-          global_frame_.c_str(), msg->header.frame_id.c_str(), ex.what());
-      return;
+std::shared_ptr<const MaskImage> QubloxNode::find_matching_mask_locked(
+    const rclcpp::Time& stamp) const {
+  std::shared_ptr<const MaskImage> best;
+  double best_dt = 0.25;  // Max 250ms approximate sync window for semantic mask
+  for (const auto& m : mask_queue_) {
+    const double dt = std::abs((m.stamp - stamp).seconds());
+    if (dt <= best_dt) {
+      best_dt = dt;
+      best = m.image;
     }
   }
+  return best;
+}
 
-  const Transform T_L_C = transform_from_ros(tf_stamped);
+std::shared_ptr<const DepthImage> QubloxNode::find_matching_depth_locked(
+    const rclcpp::Time& stamp) const {
+  std::shared_ptr<const DepthImage> best;
+  double best_dt = 0.15;  // Require close depth frame for color occlusion testing
+  for (const auto& d : recent_depths_) {
+    const double dt = std::abs((d.stamp - stamp).seconds());
+    if (dt <= best_dt) {
+      best_dt = dt;
+      best = d.image;
+    }
+  }
+  return best;
+}
 
-  // Snapshot latest camera/color/mask in O(1) without deep-copying images or blocking on gpu_mutex_.
+void QubloxNode::on_process_queues_timer() {
   std::optional<Camera> cam_opt;
-  std::shared_ptr<const ColorImage> color_ref;
-  std::shared_ptr<const MaskImage> mask_ref;
   {
     std::lock_guard<std::mutex> slock(sensor_mutex_);
     cam_opt = latest_camera_;
-    if (latest_color_ &&
-        latest_color_->width == depth.width && latest_color_->height == depth.height) {
-      color_ref = latest_color_;
-    }
-    if (mapping_type_ == "dynamic" && latest_mask_ &&
-        latest_mask_->width == depth.width && latest_mask_->height == depth.height) {
-      mask_ref = latest_mask_;
-    }
   }
   if (!cam_opt.has_value()) {
     return;
   }
-
   const Camera cam = *cam_opt;
   const bool is_dynamic = (mapping_type_ == "dynamic");
-  const MaskImage* mask_ptr = mask_ref.get();
 
-  {
-    std::lock_guard<std::mutex> lock(gpu_mutex_);
-    mapper_->integrate_depth(depth, cam, T_L_C, mask_ptr);
+  // 1. Drain ready depth frames whose exact-timestamp TF is available (no TimePointZero fallback).
+  while (true) {
+    TimedDepth item{};
+    std::shared_ptr<const MaskImage> mask_ref;
+    geometry_msgs::msg::TransformStamped tf_stamped;
+    bool found = false;
 
-    // Throttle color integration to integrate_color_rate_hz_ (upstream nvblox_base.yaml: 5.0 Hz).
-    if (integrate_color_rate_hz_ > 0.0f && color_ref) {
-      const auto now_tp = std::chrono::steady_clock::now();
-      const double dt_s = std::chrono::duration<double>(now_tp - last_color_integ_time_).count();
-      if (last_color_integ_time_.time_since_epoch().count() == 0 ||
-          dt_s >= (1.0 / static_cast<double>(integrate_color_rate_hz_))) {
-        mapper_->integrate_color(*color_ref, depth, cam, T_L_C, mask_ptr);
-        last_color_integ_time_ = now_tp;
+    {
+      std::lock_guard<std::mutex> slock(sensor_mutex_);
+      for (auto it = depth_queue_.begin(); it != depth_queue_.end(); ++it) {
+        if (tf_buffer_->canTransform(
+                global_frame_, it->frame_id, it->stamp, tf2::durationFromSec(0.0))) {
+          try {
+            tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
+          } catch (const tf2::TransformException&) {
+            continue;
+          }
+          item = std::move(*it);
+          // Drop any older unready frames superseded by a newer ready frame to prevent stale backlog.
+          depth_queue_.erase(depth_queue_.begin(), std::next(it));
+          if (is_dynamic) {
+            auto m = find_matching_mask_locked(item.stamp);
+            if (m && m->width == item.image->width && m->height == item.image->height) {
+              mask_ref = std::move(m);
+            }
+          }
+          recent_depths_.push_back(item);
+          while (static_cast<int>(recent_depths_.size()) > max_input_queue_length_) {
+            recent_depths_.pop_front();
+          }
+          found = true;
+          break;
+        }
+      }
+    }
+    if (!found) {
+      break;
+    }
+
+    const Transform T_L_C = transform_from_ros(tf_stamped);
+    const DepthImage& depth = *item.image;
+    const MaskImage* mask_ptr = mask_ref.get();
+
+    {
+      std::lock_guard<std::mutex> lock(gpu_mutex_);
+      mapper_->integrate_depth(depth, cam, T_L_C, mask_ptr);
+      if (is_dynamic) {
+        dyn_layer_->integrate_dynamic_occupancy(*mapper_, true);
+      }
+      ++integrated_frames_;
+      if ((decay_radius_m_ > 0.0f || max_age_frames_ > 0) && (integrated_frames_ % 30 == 0)) {
+        const uint32_t evicted =
+            mapper_->decay_blocks(T_L_C.t, decay_radius_m_, static_cast<uint32_t>(max_age_frames_));
+        if (evicted > 0u) {
+          dyn_layer_->clear_slots(mapper_->last_evicted_slots());
+        }
       }
     }
 
-    if (is_dynamic) {
-      dyn_layer_->integrate_dynamic_occupancy(*mapper_, true);
+    if (pub_depth_overlay_->get_subscription_count() > 0u) {
+      std_msgs::msg::Header ovl_hdr{};
+      ovl_hdr.stamp = item.stamp;
+      ovl_hdr.frame_id = item.frame_id;
+      pub_depth_overlay_->publish(depth_mask_overlay_to_ros(depth, mask_ptr, ovl_hdr, 20.0f));
     }
+    if (pub_back_projected_depth_->get_subscription_count() > 0u) {
+      std_msgs::msg::Header world_hdr{};
+      world_hdr.stamp = item.stamp;
+      world_hdr.frame_id = global_frame_;
+      pub_back_projected_depth_->publish(depth_to_pointcloud2(
+          depth, cam, T_L_C, world_hdr, 0.1f, max_integration_distance_m_, 4u, nullptr, false));
+    }
+    if (is_dynamic && mask_ptr != nullptr && pub_dynamic_points_->get_subscription_count() > 0u) {
+      std_msgs::msg::Header world_hdr{};
+      world_hdr.stamp = item.stamp;
+      world_hdr.frame_id = global_frame_;
+      pub_dynamic_points_->publish(depth_to_pointcloud2(
+          depth, cam, T_L_C, world_hdr, 0.1f, max_integration_distance_m_, 2u, mask_ptr, true));
+    }
+  }
 
-    ++integrated_frames_;
-    if ((decay_radius_m_ > 0.0f || max_age_frames_ > 0) && (integrated_frames_ % 30 == 0)) {
-      const uint32_t evicted =
-          mapper_->decay_blocks(T_L_C.t, decay_radius_m_, static_cast<uint32_t>(max_age_frames_));
-      if (evicted > 0u) {
-        dyn_layer_->clear_slots(mapper_->last_evicted_slots());
+  // 2. Drain ready color frames independently with their own exact-timestamp TF and matched depth.
+  if (integrate_color_rate_hz_ > 0.0f) {
+    const double min_period_s = 1.0 / static_cast<double>(integrate_color_rate_hz_);
+    while (true) {
+      TimedColor item{};
+      std::shared_ptr<const DepthImage> depth_ref;
+      std::shared_ptr<const MaskImage> mask_ref;
+      geometry_msgs::msg::TransformStamped tf_stamped;
+      bool found = false;
+
+      {
+        std::lock_guard<std::mutex> slock(sensor_mutex_);
+        for (auto it = color_queue_.begin(); it != color_queue_.end(); ++it) {
+          if (!tf_buffer_->canTransform(
+                  global_frame_, it->frame_id, it->stamp, tf2::durationFromSec(0.0))) {
+            continue;
+          }
+          auto d = find_matching_depth_locked(it->stamp);
+          if (!d || d->width != it->image->width || d->height != it->image->height) {
+            continue;
+          }
+          try {
+            tf_stamped = tf_buffer_->lookupTransform(global_frame_, it->frame_id, it->stamp);
+          } catch (const tf2::TransformException&) {
+            continue;
+          }
+          item = std::move(*it);
+          depth_ref = std::move(d);
+          color_queue_.erase(color_queue_.begin(), std::next(it));
+          if (is_dynamic) {
+            auto m = find_matching_mask_locked(item.stamp);
+            if (m && m->width == item.image->width && m->height == item.image->height) {
+              mask_ref = std::move(m);
+            }
+          }
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        break;
+      }
+
+      // Rate-limit color integration using ROS message timestamp (upstream shouldProcess()).
+      if (has_last_color_integ_stamp_) {
+        const double dt_s = (item.stamp - last_color_integ_stamp_).seconds();
+        if (dt_s >= 0.0 && dt_s < min_period_s) {
+          continue;
+        }
+      }
+
+      const Transform T_L_C = transform_from_ros(tf_stamped);
+      const MaskImage* mask_ptr = mask_ref.get();
+      {
+        std::lock_guard<std::mutex> lock(gpu_mutex_);
+        mapper_->integrate_color(*item.image, *depth_ref, cam, T_L_C, mask_ptr);
+      }
+      last_color_integ_stamp_ = item.stamp;
+      has_last_color_integ_stamp_ = true;
+
+      if (pub_color_overlay_->get_subscription_count() > 0u) {
+        std_msgs::msg::Header ovl_hdr{};
+        ovl_hdr.stamp = item.stamp;
+        ovl_hdr.frame_id = item.frame_id;
+        pub_color_overlay_->publish(color_mask_overlay_to_ros(*item.image, mask_ptr, ovl_hdr));
       }
     }
-  }
-
-  if (pub_depth_overlay_->get_subscription_count() > 0u) {
-    std_msgs::msg::Header ovl_hdr = msg->header;
-    ovl_hdr.stamp = this->now();
-    // Upstream nvblox image_masker.cu L158: max_depth_display_m = 20.0f
-    pub_depth_overlay_->publish(depth_mask_overlay_to_ros(
-        depth, mask_ptr, ovl_hdr, 20.0f));
-  }
-  if (color_ref && pub_color_overlay_->get_subscription_count() > 0u) {
-    std_msgs::msg::Header ovl_hdr = msg->header;
-    ovl_hdr.stamp = this->now();
-    pub_color_overlay_->publish(color_mask_overlay_to_ros(*color_ref, mask_ptr, ovl_hdr));
-  }
-  if (pub_back_projected_depth_->get_subscription_count() > 0u) {
-    std_msgs::msg::Header world_hdr = msg->header;
-    world_hdr.frame_id = global_frame_;
-    pub_back_projected_depth_->publish(depth_to_pointcloud2(
-        depth, cam, T_L_C, world_hdr, 0.1f, max_integration_distance_m_, 4u,
-        nullptr, false));
-  }
-  if (is_dynamic && mask_ptr != nullptr && pub_dynamic_points_->get_subscription_count() > 0u) {
-    std_msgs::msg::Header world_hdr = msg->header;
-    world_hdr.frame_id = global_frame_;
-    pub_dynamic_points_->publish(depth_to_pointcloud2(
-        depth, cam, T_L_C, world_hdr, 0.1f, max_integration_distance_m_, 2u,
-        mask_ptr, true));
   }
 }
 
 void QubloxNode::on_esdf_timer() {
   cpu_ref::EsdfIntegratorConfig ecfg{};
+  ecfg.min_tsdf_weight = esdf_integrator_min_weight_;
+  ecfg.max_site_distance_vox = esdf_integrator_max_site_distance_vox_;
   ecfg.slice_min_z_m = esdf_slice_min_height_;
   ecfg.slice_max_z_m = esdf_slice_max_height_;
 
@@ -464,13 +585,14 @@ void QubloxNode::on_mesh_timer() {
       return;
     }
 
-    const auto stats = mesh_ext_->extract_blocks_incremental(*mapper_, target_slots, dirty_blocks);
+    const auto stats = mesh_ext_->extract_blocks_incremental(
+        *mapper_, target_slots, dirty_blocks, mesh_integrator_min_weight_);
     if (stats.active_blocks == 0u) {
       return;
     }
 
     if (pub_mesh_marker_->get_subscription_count() > 0u) {
-      mesh_ext_->extract_mesh(*mapper_, full_mesh);
+      mesh_ext_->extract_mesh(*mapper_, full_mesh, mesh_integrator_min_weight_);
       emit_marker = !full_mesh.vertices.empty();
     }
   }
@@ -524,7 +646,7 @@ void QubloxNode::on_save_ply(
     io::TriangleMesh mesh{};
     {
       std::lock_guard<std::mutex> lock(gpu_mutex_);
-      mesh_ext_->extract_mesh(*mapper_, mesh);
+      mesh_ext_->extract_mesh(*mapper_, mesh, mesh_integrator_min_weight_);
     }
     io::write_triangle_mesh_ply(mesh, req->file_path);
     res->success = true;

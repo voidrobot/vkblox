@@ -78,7 +78,7 @@ void QubloxCostmapLayer::onInitialize() {
   matchSize();
 
   sub_slice_ = node->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
-      slice_topic_, rclcpp::SensorDataQoS(),
+      slice_topic_, rclcpp::QoS(1),
       std::bind(&QubloxCostmapLayer::on_slice, this, std::placeholders::_1));
   current_ = true;
 }
@@ -146,7 +146,7 @@ bool QubloxCostmapLayer::lookup_slice_distance(double wx, double wy, float& dist
     return false;
   }
   const float d = latest_slice_->data[idx];
-  if (!std::isfinite(d) || d <= latest_slice_->unknown_value * 0.5f) {
+  if (!std::isfinite(d) || std::abs(d - latest_slice_->unknown_value) < 1e-3f) {
     return false;
   }
   dist_out = d;
@@ -202,9 +202,9 @@ void QubloxCostmapLayer::updateCosts(
       if (ui < size_x_ && uj < size_y_) {
         setCost(ui, uj, cost);
       }
-      master_grid.setCost(ui, uj, cost);
     }
   }
+  updateWithMax(master_grid, min_i, min_j, max_i, max_j);
 }
 
 }  // namespace qublox::nav2

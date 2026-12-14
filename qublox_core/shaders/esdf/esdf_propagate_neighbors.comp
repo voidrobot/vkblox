@@ -94,13 +94,17 @@ void main() {
 
   uint src_off = chunk_voxel_offset(src_slot, linear_voxel_index(src_v.x, src_v.y, src_v.z));
   ivec4 sv = esdf_chunks.chunks[chunk_index_of(src_slot)].voxels[src_off];
-  uint src_dist_sq = uint(sv.w) & kDistMask;
+  uint src_raw_w = uint(sv.w);
+  if ((src_raw_w & (1u << 24u)) == 0u) {
+    return;
+  }
+  uint src_dist_sq = src_raw_w & kDistMask;
   if (src_dist_sq >= pc.max_dist_sq_vox) {
     return;
   }
 
-  // Upstream updateSingleNeighbor (esdf_integrator.cu L705-714):
-  // Adjust parent_direction across the block boundary.
+  // Upstream updateSingleNeighbor (esdf_integrator.cu L698-714):
+  // Adjust parent_direction across the block boundary; ignore unobserved or site neighbors.
   ivec3 pot_dir = sv.xyz;
   if (pc.axis == 0u) pot_dir.x -= pc.dir;
   else if (pc.axis == 1u) pot_dir.y -= pc.dir;
@@ -115,6 +119,9 @@ void main() {
   uint dst_off = chunk_voxel_offset(dst_slot, linear_voxel_index(dst_v.x, dst_v.y, dst_v.z));
   ivec4 dv = dst_chunk.voxels[dst_off];
   uint dst_raw_w = uint(dv.w);
+  if ((dst_raw_w & (1u << 24u)) == 0u || (dst_raw_w & (1u << 25u)) != 0u) {
+    return;
+  }
   uint dst_dist_sq = dst_raw_w & kDistMask;
 
   if (pot_sq < dst_dist_sq) {

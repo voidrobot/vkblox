@@ -407,10 +407,15 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
   }
 
   // Pass 1: 3D DDA raycast sparse block allocation into GPU hash map (with dynamic grow + rehash retry).
+  // Upstream view_calculator.cu L212-223: include border ray clamped to width-1 / height-1.
   const uint32_t stride =
       static_cast<uint32_t>(std::max(1, config_.integrator.raycast_subsampling_factor));
-  const uint32_t ray_w = (static_cast<uint32_t>(depth.width) + stride - 1u) / stride;
-  const uint32_t ray_h = (static_cast<uint32_t>(depth.height) + stride - 1u) / stride;
+  const uint32_t ray_w = (static_cast<uint32_t>(depth.width) + stride - 1u) / stride +
+                         ((static_cast<uint32_t>(depth.width) > 1u &&
+                           ((static_cast<uint32_t>(depth.width) - 1u) % stride != 0u)) ? 1u : 0u);
+  const uint32_t ray_h = (static_cast<uint32_t>(depth.height) + stride - 1u) / stride +
+                         ((static_cast<uint32_t>(depth.height) > 1u &&
+                           ((static_cast<uint32_t>(depth.height) - 1u) % stride != 0u)) ? 1u : 0u);
   double raycast_ms = 0.0;
   for (uint32_t attempt = 0u; attempt < 5u; ++attempt) {
     const uint32_t ovf_before = alloc_state_mut->overflow_count;

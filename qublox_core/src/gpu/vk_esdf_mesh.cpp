@@ -230,12 +230,11 @@ EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
   const uint32_t max_dist_sq_vox =
       std::min<uint32_t>(0x00FFFFFEu, static_cast<uint32_t>(std::ceil(max_vox * max_vox)));
 
-  // Convert [slice_min_z_m, slice_max_z_m] to world voxel z range matching CPU:
-  // (vz + 0.5) * voxel_size in [min_z, max_z]
+  // Upstream esdf_integrator_slicing_impl.cuh L65-68: floor(z / voxel_size) inclusive range.
   const int32_t min_vz =
-      static_cast<int32_t>(std::ceil(config.slice_min_z_m / slice.voxel_size - 0.5f));
+      static_cast<int32_t>(std::floor(config.slice_min_z_m / slice.voxel_size));
   const int32_t max_vz =
-      static_cast<int32_t>(std::floor(config.slice_max_z_m / slice.voxel_size - 0.5f));
+      static_cast<int32_t>(std::floor(config.slice_max_z_m / slice.voxel_size));
 
   struct SlicePush {
     int32_t min_vx;

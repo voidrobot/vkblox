@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,10 +36,29 @@ class QubloxNode : public rclcpp::Node {
   ~QubloxNode() override = default;
 
  private:
+  struct TimedDepth {
+    rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
+    std::string frame_id;
+    std::shared_ptr<DepthImage> image;
+  };
+  struct TimedColor {
+    rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
+    std::string frame_id;
+    std::shared_ptr<ColorImage> image;
+  };
+  struct TimedMask {
+    rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
+    std::shared_ptr<MaskImage> image;
+  };
+
   void on_camera_info(const sensor_msgs::msg::CameraInfo::ConstSharedPtr& msg);
   void on_color_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg);
   void on_mask_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg);
   void on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg);
+  void on_process_queues_timer();
+
+  std::shared_ptr<const MaskImage> find_matching_mask_locked(const rclcpp::Time& stamp) const;
+  std::shared_ptr<const DepthImage> find_matching_depth_locked(const rclcpp::Time& stamp) const;
 
   void on_esdf_timer();
   void on_mesh_timer();
@@ -46,7 +66,7 @@ class QubloxNode : public rclcpp::Node {
       const std::shared_ptr<qublox_msgs::srv::FilePath::Request> req,
       std::shared_ptr<qublox_msgs::srv::FilePath::Response> res);
 
-  // Parameters (aligned with upstream isaac_ros_nvblox node_params.hpp)
+  // Parameters (aligned with upstream isaac_ros_nvblox node_params.hpp & nvblox_base.yaml)
   std::string global_frame_ = "odom";
   std::string mapping_type_ = "static_tsdf";  // "static_tsdf" or "dynamic"
   std::string esdf_mode_ = "2d";              // "2d" or "3d"
@@ -55,13 +75,18 @@ class QubloxNode : public rclcpp::Node {
   float esdf_slice_min_height_ = 0.0f;
   float esdf_slice_max_height_ = 1.0f;
   float esdf_slice_height_ = 0.5f;
+  float esdf_integrator_min_weight_ = 0.1f;
+  float esdf_integrator_max_site_distance_vox_ = 2.0f;
+  float mesh_integrator_min_weight_ = 0.1f;
   float integrate_color_rate_hz_ = 5.0f;
   float update_esdf_rate_hz_ = 10.0f;
   float update_mesh_rate_hz_ = 5.0f;
   float decay_radius_m_ = 15.0f;
   int max_age_frames_ = 0;
+  int max_input_queue_length_ = 10;
   std::string input_qos_ = "DEFAULT";
-  std::chrono::steady_clock::time_point last_color_integ_time_{};
+  rclcpp::Time last_color_integ_stamp_{0, 0, RCL_ROS_TIME};
+  bool has_last_color_integ_stamp_ = false;
 
   // Vulkan core components (protected by gpu_mutex_)
   std::mutex gpu_mutex_;
@@ -72,11 +97,13 @@ class QubloxNode : public rclcpp::Node {
   std::unique_ptr<gpu::VulkanDynamicLayer> dyn_layer_;
   uint64_t integrated_frames_ = 0;
 
-  // Cached sensor state (protected by sensor_mutex_, never blocked by GPU work)
+  // Cached sensor state & bounded timestamped queues (protected by sensor_mutex_)
   std::mutex sensor_mutex_;
   std::optional<Camera> latest_camera_;
-  std::shared_ptr<const ColorImage> latest_color_;
-  std::shared_ptr<const MaskImage> latest_mask_;
+  std::deque<TimedDepth> depth_queue_;
+  std::deque<TimedColor> color_queue_;
+  std::deque<TimedMask> mask_queue_;
+  std::deque<TimedDepth> recent_depths_;  // For matching color frames to same-timestamp depth
 
   // ROS 2 interfaces
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -110,12 +137,14 @@ class QubloxNode : public rclcpp::Node {
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_combined_occ_grid_;
 
   rclcpp::CallbackGroup::SharedPtr cb_group_sensor_;
+  rclcpp::CallbackGroup::SharedPtr cb_group_process_;
   rclcpp::CallbackGroup::SharedPtr cb_group_esdf_;
   rclcpp::CallbackGroup::SharedPtr cb_group_mesh_;
   size_t last_mesh_sub_count_ = 0u;
   std::unordered_set<uint64_t> published_mesh_blocks_;
 
   rclcpp::Service<qublox_msgs::srv::FilePath>::SharedPtr srv_save_ply_;
+  rclcpp::TimerBase::SharedPtr timer_process_queues_;
   rclcpp::TimerBase::SharedPtr timer_esdf_;
   rclcpp::TimerBase::SharedPtr timer_mesh_;
 };

@@ -112,9 +112,9 @@ void emit_voxel_tris(uint slot, ivec3 bidx, uint v_lin, uint block_base_tri) {
     return;
   }
 
-  // Fetch color from the base voxel (fallback light gray if unobserved).
-  uvec2 cvox = color_chunks.chunks[chunk_index_of(slot)].voxels[chunk_voxel_offset(slot, v_lin)];
-  uint rgba = (uintBitsToFloat(cvox.y) > 0.0) ? cvox.x : 0xFFB4B4B4u;
+  // Helper: fetch color at a local block-relative voxel coordinate [0..8]^3 (with base_v fallback).
+  uvec2 base_cvox = color_chunks.chunks[chunk_index_of(slot)].voxels[chunk_voxel_offset(slot, v_lin)];
+  uint base_rgba = (uintBitsToFloat(base_cvox.y) > 0.0) ? base_cvox.x : 0xFF7F7F7Fu;
 
   uint local_base = atomicAdd(s_local_tri, ntris);
   uint table_base = 256u + cube_index * 16u;
@@ -125,14 +125,35 @@ void emit_voxel_tris(uint slot, ivec3 bidx, uint v_lin, uint block_base_tri) {
       return;
     }
     vec3 tri_p[3];
+    uint tri_rgba[3];
+    // Upstream nvblox marching_cubes_impl.cuh L50-65: emit in reversed order (2, 1, 0)
+    // so triangle winding is CCW and normals point outward (from SDF < 0 toward SDF > 0).
     for (uint k = 0u; k < 3u; ++k) {
-      int edge = mc_tables[table_base + t * 3u + k];
+      int edge = mc_tables[table_base + t * 3u + (2u - k)];
       ivec2 ep = kEdgePairs[edge];
       float d1 = sdf[ep.x];
       float d2 = sdf[ep.y];
       float denom = d1 - d2;
       float alpha = (abs(denom) >= 1e-4) ? clamp(d1 / denom, 0.0, 1.0) : 0.5;
-      tri_p[k] = mix(pos[ep.x], pos[ep.y], alpha);
+      vec3 p = mix(pos[ep.x], pos[ep.y], alpha);
+      tri_p[k] = p;
+
+      // Upstream nvblox flat_mesh_integrator.cu L106-115: sample color per vertex at closest voxel.
+      ivec3 vc_rel = clamp(ivec3(floor(p / pc.voxel_size)) - bidx * 8, ivec3(0), ivec3(8));
+      ivec3 c_nb = ivec3(vc_rel.x >= 8 ? 1 : 0, vc_rel.y >= 8 ? 1 : 0, vc_rel.z >= 8 ? 1 : 0);
+      ivec3 c_lv = vc_rel - c_nb * 8;
+      uint c_nb_idx = uint((c_nb.x << 2) | (c_nb.y << 1) | c_nb.z);
+      uint c_slot = s_neighbor_slots[c_nb_idx];
+      uint v_rgba = base_rgba;
+      if (c_slot != kInvalidSlot && c_slot < pc.max_blocks) {
+        uint c_voff = chunk_voxel_offset(
+            c_slot, linear_voxel_index(uint(c_lv.x), uint(c_lv.y), uint(c_lv.z)));
+        uvec2 cvox = color_chunks.chunks[chunk_index_of(c_slot)].voxels[c_voff];
+        if (uintBitsToFloat(cvox.y) > 0.0) {
+          v_rgba = cvox.x;
+        }
+      }
+      tri_rgba[k] = v_rgba;
     }
 
     vec3 n = cross(tri_p[1] - tri_p[0], tri_p[2] - tri_p[0]);
@@ -141,7 +162,7 @@ void emit_voxel_tris(uint slot, ivec3 bidx, uint v_lin, uint block_base_tri) {
 
     for (uint k = 0u; k < 3u; ++k) {
       out_vertices[out_tri * 3u + k].pos_pad = vec4(tri_p[k], 0.0);
-      out_vertices[out_tri * 3u + k].normal_rgba = vec4(n, uintBitsToFloat(rgba));
+      out_vertices[out_tri * 3u + k].normal_rgba = vec4(n, uintBitsToFloat(tri_rgba[k]));
     }
   }
 }

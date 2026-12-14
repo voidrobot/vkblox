@@ -225,7 +225,7 @@ size_t integrate_depth_tsdf(
           const Vec3f p_L = voxel_center_position(bidx, vx, vy, vz, voxel_size);
           const Vec3f p_C = T_C_L.transform_point(p_L);
           if (p_C.z < config.min_integration_distance_m ||
-              p_C.z > config.max_integration_distance_m + trunc_dist) {
+              p_C.z > config.max_integration_distance_m) {
             continue;
           }
 
@@ -239,27 +239,28 @@ size_t integrate_depth_tsdf(
             continue;
           }
 
-          if (dynamic_mask != nullptr && !dynamic_mask->empty() && dynamic_mask->at(u, v) > 0u) {
-            continue;
-          }
+          const bool masked =
+              (dynamic_mask != nullptr && !dynamic_mask->empty() && dynamic_mask->at(u, v) > 0u);
 
           TsdfVoxel& vox = block->at(vx, vy, vz);
           const float d_meas = depth.at(u, v);
           if (!std::isfinite(d_meas) || d_meas <= 0.0f) {
-            if (config.invalid_depth_decay_factor >= 0.0f) {
+            if (!masked && config.invalid_depth_decay_factor >= 0.0f) {
               vox.weight *= config.invalid_depth_decay_factor;
             }
             continue;
           }
-          if (d_meas < config.min_integration_distance_m ||
-              d_meas > config.max_integration_distance_m) {
+          if (d_meas < config.min_integration_distance_m) {
             continue;
           }
 
           // Upstream nvblox projective_tsdf_integrator_impl.cuh L45-105:
-          // 1. Raw projective SDF
+          // 1. Raw projective SDF (masked pixels still clear freespace when sdf >= trunc_dist)
           const float voxel_to_surface_distance = d_meas - p_C.z;
           if (voxel_to_surface_distance < -trunc_dist) {
+            continue;
+          }
+          if (masked && voxel_to_surface_distance < trunc_dist) {
             continue;
           }
 

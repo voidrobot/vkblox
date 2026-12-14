@@ -42,7 +42,7 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
 
   // Publish a 4x4 slice covering [1.0, 3.0) x [1.0, 3.0) at 0.5m resolution (non-zero origin kills - vs +).
   auto pub = node->create_publisher<qublox_msgs::msg::DistanceMapSlice>(
-      "/qublox_node/combined_map_slice", rclcpp::SensorDataQoS());
+      "/qublox_node/combined_map_slice", rclcpp::QoS(1));
   pub->on_activate();
 
   qublox_msgs::msg::DistanceMapSlice slice;
@@ -105,8 +105,8 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
 
   // Unknown slice cell must preserve existing cost (100)
   EXPECT_EQ(master.getCost(2, 3), 100);
-  // Cleared dynamic obstacle (dist = 0.2 > 0) must revert from LETHAL_OBSTACLE to FREE_SPACE
-  EXPECT_EQ(master.getCost(3, 3), nav2_costmap_2d::FREE_SPACE);
+  // Pre-existing LETHAL_OBSTACLE from another layer must not be downgraded under updateWithMax
+  EXPECT_EQ(master.getCost(3, 3), nav2_costmap_2d::LETHAL_OBSTACLE);
   // Out-of-slice cells (0, 0) and (8, 8) remain NO_INFORMATION
   EXPECT_EQ(master.getCost(0, 0), nav2_costmap_2d::NO_INFORMATION);
   EXPECT_EQ(master.getCost(8, 8), nav2_costmap_2d::NO_INFORMATION);

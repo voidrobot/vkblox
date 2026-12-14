@@ -18,11 +18,11 @@ struct TsdfIntegratorConfig {
   float max_weight = 5.0f;
   float invalid_depth_decay_factor = -1.0f;  // < 0 disables decay on invalid depth.
   int raycast_subsampling_factor = 4;        // Upstream ViewCalculator default.
-  WeightingFunctionType weighting_type = WeightingFunctionType::kInverseSquareWeight;
+  WeightingFunctionType weighting_type = WeightingFunctionType::kInverseSquareTsdfDistancePenalty;
   float color_measurement_weight = 0.8f;     // Upstream ProjectiveAppearanceIntegrator alpha.
 };
 
-// Default values aligned with upstream nvblox esdf_integrator_params.h.
+// Default values aligned with upstream nvblox esdf_integrator_params.h (overridden in ROS node via nvblox_base.yaml).
 struct EsdfIntegratorConfig {
   float min_tsdf_weight = 1e-4f;
   float max_site_distance_vox = 1.0f;

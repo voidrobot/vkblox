@@ -135,10 +135,12 @@ double VulkanDynamicLayer::integrate_dynamic_occupancy(
 
 double VulkanDynamicLayer::decay_dynamic_occupancy(const VulkanTsdfMapper& mapper) {
   sync_capacity(mapper.capacity_blocks());
-  const uint32_t count = std::min(mapper.allocated_block_count(), capacity_blocks_);
-  if (count == 0u) {
+  const auto active_slots = mapper.collect_active_slots();
+  if (active_slots.empty()) {
     return 0.0;
   }
+  const uint32_t count = static_cast<uint32_t>(active_slots.size());
+  std::memcpy(buf_linear_slots_.mapped, active_slots.data(), count * sizeof(uint32_t));
 
   struct DecayPush {
     float occ_decay_lo;
@@ -162,10 +164,12 @@ double VulkanDynamicLayer::update_freespace(
     uint32_t dt_ms,
     float min_tsdf_weight) {
   sync_capacity(mapper.capacity_blocks());
-  const uint32_t count = std::min(mapper.allocated_block_count(), capacity_blocks_);
-  if (count == 0u) {
+  const auto active_slots = mapper.collect_active_slots();
+  if (active_slots.empty()) {
     return 0.0;
   }
+  const uint32_t count = static_cast<uint32_t>(active_slots.size());
+  std::memcpy(buf_linear_slots_.mapped, active_slots.data(), count * sizeof(uint32_t));
 
   struct FsPush {
     uint32_t current_time_ms;
@@ -278,10 +282,11 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
   const uint32_t max_dist_sq_vox =
       std::min<uint32_t>(0x00FFFFFEu, max_radius_vox * max_radius_vox);
 
+  // Upstream esdf_integrator_slicing_impl.cuh L65-68: floor(z / voxel_size) inclusive range.
   const int32_t min_vz =
-      static_cast<int32_t>(std::ceil(esdf_config.slice_min_z_m / slice.voxel_size - 0.5f));
+      static_cast<int32_t>(std::floor(esdf_config.slice_min_z_m / slice.voxel_size));
   const int32_t max_vz =
-      static_cast<int32_t>(std::floor(esdf_config.slice_max_z_m / slice.voxel_size - 0.5f));
+      static_cast<int32_t>(std::floor(esdf_config.slice_max_z_m / slice.voxel_size));
 
   auto make_pc = [](const void* data, size_t bytes) {
     std::vector<uint8_t> out(bytes);

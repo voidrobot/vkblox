@@ -84,15 +84,13 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
   uint u = uint(uf);
   uint v = uint(vf);
   uint pix = v * width + u;
-  if (is_masked(pix)) {
-    return;
-  }
+  bool masked = is_masked(pix);
 
   TsdfChunkRef tsdf_chunk = tsdf_chunks.chunks[chunk_index_of(slot)];
   uint vox_off = chunk_voxel_offset(slot, v_lin);
   float d_meas = depth_data[pix];
   if (isnan(d_meas) || isinf(d_meas) || d_meas <= 0.0) {
-    if (fp.integ_params2.y >= 0.0) {
+    if (!masked && fp.integ_params2.y >= 0.0) {
       vec2 vox = tsdf_chunk.voxels[vox_off];
       vox.y *= fp.integ_params2.y;
       tsdf_chunk.voxels[vox_off] = vox;
@@ -103,9 +101,13 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
-  // Upstream nvblox projective_tsdf_integrator_impl.cuh L45-105
+  // Upstream nvblox projective_tsdf_integrator_impl.cuh L45-105:
+  // For masked pixels, still integrate free space in front of the masked surface (sdf >= trunc_dist).
   float sdf = d_meas - p_c.z;
   if (sdf < -trunc_dist) {
+    return;
+  }
+  if (masked && sdf < trunc_dist) {
     return;
   }
 

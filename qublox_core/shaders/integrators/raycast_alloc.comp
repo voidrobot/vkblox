@@ -155,13 +155,19 @@ void touch_or_insert_block(ivec3 bidx) {
 
 void main() {
   uint stride = fp.img_info.z;
-  uint u = gl_GlobalInvocationID.x * stride;
-  uint v = gl_GlobalInvocationID.y * stride;
   uint width = fp.img_info.x;
   uint height = fp.img_info.y;
-  if (u >= width || v >= height) {
+  if (width == 0u || height == 0u) {
     return;
   }
+  uint raw_u = gl_GlobalInvocationID.x * stride;
+  uint raw_v = gl_GlobalInvocationID.y * stride;
+  // Upstream view_calculator.cu L212-223: clamp border overhang ray to width-1 / height-1.
+  if (raw_u >= width + stride - 1u || raw_v >= height + stride - 1u) {
+    return;
+  }
+  uint u = min(raw_u, width - 1u);
+  uint v = min(raw_v, height - 1u);
 
   float d = depth_data[v * width + u];
   float min_d = fp.integ_params.z;

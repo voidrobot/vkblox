@@ -10,10 +10,6 @@
 
 namespace qublox::rviz {
 
-namespace {
-std::atomic<uint64_t> g_material_counter{0};
-}  // namespace
-
 QubloxMeshDisplay::QubloxMeshDisplay() {
   cut_ceiling_property_ = new rviz_common::properties::BoolProperty(
       "Cut Ceiling", true,
@@ -34,23 +30,9 @@ QubloxMeshDisplay::~QubloxMeshDisplay() {
 }
 
 void QubloxMeshDisplay::ensure_material() {
-  if (material_) {
-    return;
-  }
-  const uint64_t id = g_material_counter.fetch_add(1u);
-  material_name_ = "QubloxMeshMat_" + std::to_string(id);
-  material_ = Ogre::MaterialManager::getSingleton().create(
-      material_name_, Ogre::ResourceGroupManager::DEFAULT_RESOURCE_GROUP_NAME);
-  material_->setReceiveShadows(false);
-  Ogre::Technique* tech = material_->getTechnique(0);
-  if (tech != nullptr && tech->getNumPasses() > 0) {
-    Ogre::Pass* pass = tech->getPass(0);
-    pass->setLightingEnabled(false);
-    pass->setCullingMode(Ogre::CULL_NONE);
-    pass->setVertexColourTracking(Ogre::TVC_DIFFUSE);
-    pass->setDepthCheckEnabled(true);
-    pass->setDepthWriteEnabled(true);
-  }
+  // Upstream nvblox_plugin_visual.cpp L275 uses built-in "BaseWhiteNoLighting"
+  // (backface culling CULL_CLOCKWISE, unlit vertex colors).
+  material_name_ = "BaseWhiteNoLighting";
 }
 
 void QubloxMeshDisplay::clear_all_blocks() {
@@ -88,7 +70,6 @@ void QubloxMeshDisplay::rebuild_block_object(
     const BlockKey& key, const qublox_msgs::msg::MeshBlock& block) {
   ensure_material();
   const size_t nverts = block.vertices.size();
-  const bool has_normals = (block.normals.size() == nverts);
   const bool has_colors = (block.colors.size() == nverts);
 
   Ogre::ManualObject* obj = nullptr;
@@ -99,7 +80,6 @@ void QubloxMeshDisplay::rebuild_block_object(
     is_new = false;
   } else {
     obj = scene_manager_->createManualObject();
-    obj->setDynamic(true);
     scene_node_->attachObject(obj);
     block_objects_.emplace(key, obj);
   }
@@ -115,13 +95,9 @@ void QubloxMeshDisplay::rebuild_block_object(
   for (size_t i = 0; i < nverts; ++i) {
     const auto& v = block.vertices[i];
     obj->position(v.x, v.y, v.z);
-    if (has_normals) {
-      const auto& n = block.normals[i];
-      obj->normal(n.x, n.y, n.z);
-    }
     if (has_colors) {
       const auto& c = block.colors[i];
-      obj->colour(c.r, c.g, c.b, c.a);
+      obj->colour(c.r, c.g, c.b);
     }
   }
   for (int32_t idx : block.triangles) {

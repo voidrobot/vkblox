@@ -106,14 +106,30 @@ void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
   uvec2 cv = color_chunk.voxels[vox_off];
   float w_old = uintBitsToFloat(cv.y);
   float alpha = clamp(fp.integ_params2.z, 0.0, 1.0);
-  vec4 c_new = unpackUnorm4x8(color_rgba[pix]);
+
+  // Upstream nvblox interpolation_2d_impl.h L153-187: bilinear color sampling at u_px - (0.5, 0.5).
+  float u_adj = uf - 0.5;
+  float v_adj = vf - 0.5;
+  int u0 = int(floor(u_adj));
+  int v0 = int(floor(v_adj));
+  float du = clamp(u_adj - float(u0), 0.0, 1.0);
+  float dv = clamp(v_adj - float(v0), 0.0, 1.0);
+  uint u0c = uint(clamp(u0, 0, int(width) - 1));
+  uint u1c = uint(clamp(u0 + 1, 0, int(width) - 1));
+  uint v0c = uint(clamp(v0, 0, int(height) - 1));
+  uint v1c = uint(clamp(v0 + 1, 0, int(height) - 1));
+  vec3 c00 = unpackUnorm4x8(color_rgba[v0c * width + u0c]).rgb;
+  vec3 c10 = unpackUnorm4x8(color_rgba[v0c * width + u1c]).rgb;
+  vec3 c01 = unpackUnorm4x8(color_rgba[v1c * width + u0c]).rgb;
+  vec3 c11 = unpackUnorm4x8(color_rgba[v1c * width + u1c]).rgb;
+  vec3 c_new = mix(mix(c00, c10, du), mix(c01, c11, du), dv);
 
   vec4 c_out;
   if (w_old <= 0.0) {
-    c_out = vec4(c_new.rgb, 1.0);
+    c_out = vec4(c_new, 1.0);
   } else {
     vec4 c_old = unpackUnorm4x8(cv.x);
-    c_out = vec4(mix(c_old.rgb, c_new.rgb, alpha), 1.0);
+    c_out = vec4(mix(c_old.rgb, c_new, alpha), 1.0);
   }
 
   cv.x = packUnorm4x8(c_out);

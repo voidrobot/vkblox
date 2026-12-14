@@ -97,18 +97,25 @@ void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
   }
 
   float delta = 0.0;
+  // Upstream projective_occupancy_integrator_impl.cuh L40-50:
+  // Symmetric occupied band |sdf| <= occupied_region_half_width_m (0.1m default = 2 voxels at 5cm).
+  float half_width = max(0.1, voxel_size);
   if (pc.mask_only != 0u) {
-    // Dynamic layer (aligned with upstream nvblox):
-    // Only voxels on/just behind masked depth surface become occupied; free space in front is cleared.
-    if (masked && sdf <= 0.0 && sdf >= -trunc_dist * 0.5) {
+    if (masked && abs(sdf) <= half_width) {
       delta = pc.occupied_log_odds;
-    } else if (sdf > voxel_size) {
+    } else if (sdf > half_width) {
       delta = pc.free_log_odds;
     } else {
       return;
     }
   } else {
-    delta = (sdf <= 0.0) ? pc.occupied_log_odds : pc.free_log_odds;
+    if (abs(sdf) <= half_width) {
+      delta = pc.occupied_log_odds;
+    } else if (sdf > half_width) {
+      delta = pc.free_log_odds;
+    } else {
+      return;
+    }
   }
 
   OccChunkRef occ_chunk = occ_chunks.chunks[chunk_index_of(slot)];
