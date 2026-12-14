@@ -9,12 +9,15 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
     global_frame = LaunchConfiguration("global_frame")
     voxel_size = LaunchConfiguration("voxel_size")
     mapping_type = LaunchConfiguration("mapping_type")
+    max_blocks = LaunchConfiguration("max_blocks")
+    decay_radius_m = LaunchConfiguration("decay_radius_m")
     use_sim_time = LaunchConfiguration("use_sim_time")
 
     return LaunchDescription([
@@ -24,6 +27,16 @@ def generate_launch_description():
             "mapping_type",
             default_value="dynamic",
             description="static_tsdf or dynamic (enables person mask exclusion and dynamic occupancy).",
+        ),
+        DeclareLaunchArgument(
+            "max_blocks",
+            default_value="32768",
+            description="Maximum GPU voxel block slab pool capacity (32768 fits 128 MiB SSBO on Adreno A623).",
+        ),
+        DeclareLaunchArgument(
+            "decay_radius_m",
+            default_value="15.0",
+            description="Rolling map block decay radius in meters (0.0 disables spatial decay).",
         ),
         DeclareLaunchArgument("use_sim_time", default_value="True"),
         # Bridge Isaac Sim 6.2 TF tree (front_stereo_camera_left_rgb) to camera optical frame_id
@@ -48,9 +61,9 @@ def generate_launch_description():
                 "global_frame": global_frame,
                 "voxel_size": voxel_size,
                 "mapping_type": mapping_type,
-                "max_blocks": 32768,
+                "max_blocks": ParameterValue(max_blocks, value_type=int),
                 "max_integration_distance_m": 5.0,
-                "decay_radius_m": 15.0,
+                "decay_radius_m": ParameterValue(decay_radius_m, value_type=float),
                 "input_qos": "DEFAULT",
                 "esdf_mode": "2d",
                 "esdf_slice_min_height": 0.25,

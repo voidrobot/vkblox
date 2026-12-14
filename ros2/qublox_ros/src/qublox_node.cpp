@@ -31,7 +31,15 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   max_age_frames_ = this->declare_parameter<int>("max_age_frames", 0);
   input_qos_ = this->declare_parameter<std::string>("input_qos", "DEFAULT");
 
-  const int max_blocks = this->declare_parameter<int>("max_blocks", 8192);
+  const int max_blocks = this->declare_parameter<int>("max_blocks", 32768);
+  if (esdf_mode_ == "3d" && max_blocks > 8192) {
+    RCLCPP_WARN(
+        get_logger(),
+        "esdf_mode='3d' with max_blocks=%d requires %d MiB for 3D ESDF pool (may exceed 128 MiB "
+        "maxStorageBufferRange on Adreno A623; consider max_blocks<=8192 for 3D ESDF).",
+        max_blocks,
+        static_cast<int>((static_cast<int64_t>(max_blocks) * 8192LL) / (1024LL * 1024LL)));
+  }
 
   vk::ContextOptions ctx_opts{};
   ctx_opts.enable_validation = false;
