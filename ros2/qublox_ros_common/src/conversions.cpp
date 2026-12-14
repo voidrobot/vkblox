@@ -5,15 +5,62 @@
 
 namespace qublox::ros {
 
+namespace {
+
+bool validate_image_bounds(const sensor_msgs::msg::Image& msg, size_t bytes_per_pixel) {
+  if (msg.width == 0u || msg.height == 0u) return false;
+  const size_t row_bytes = static_cast<size_t>(msg.width) * bytes_per_pixel;
+  if (msg.step < row_bytes) return false;
+  const size_t required =
+      static_cast<size_t>(msg.height - 1u) * static_cast<size_t>(msg.step) + row_bytes;
+  return msg.data.size() >= required;
+}
+
+qublox_msgs::msg::MeshBlock fill_mesh_block(const io::TriangleMesh& mesh) {
+  qublox_msgs::msg::MeshBlock blk{};
+  const size_t nverts = mesh.vertices.size();
+  blk.vertices.resize(nverts);
+  blk.normals.resize(nverts);
+  blk.colors.resize(nverts);
+  blk.triangles.resize(nverts);
+
+  for (size_t i = 0; i < nverts; ++i) {
+    blk.vertices[i].x = mesh.vertices[i].x;
+    blk.vertices[i].y = mesh.vertices[i].y;
+    blk.vertices[i].z = mesh.vertices[i].z;
+
+    if (i < mesh.normals.size()) {
+      blk.normals[i].x = mesh.normals[i].x;
+      blk.normals[i].y = mesh.normals[i].y;
+      blk.normals[i].z = mesh.normals[i].z;
+    }
+
+    uint8_t r = 180, g = 180, b = 180, a = 255;
+    if (i < mesh.rgba_colors.size()) {
+      unpack_rgba8(mesh.rgba_colors[i], r, g, b, a);
+    }
+    blk.colors[i].r = static_cast<float>(r) / 255.0f;
+    blk.colors[i].g = static_cast<float>(g) / 255.0f;
+    blk.colors[i].b = static_cast<float>(b) / 255.0f;
+    blk.colors[i].a = static_cast<float>(a) / 255.0f;
+
+    blk.triangles[i] = static_cast<int32_t>(i);
+  }
+  return blk;
+}
+
+}  // namespace
+
 bool depth_image_from_ros(const sensor_msgs::msg::Image& msg, DepthImage& out) {
   const int w = static_cast<int>(msg.width);
   const int h = static_cast<int>(msg.height);
   if (w <= 0 || h <= 0) return false;
-  out.width = w;
-  out.height = h;
-  out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
 
   if (msg.encoding == "32FC1") {
+    if (!validate_image_bounds(msg, sizeof(float))) return false;
+    out.width = w;
+    out.height = h;
+    out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
     for (int y = 0; y < h; ++y) {
       const uint8_t* row = msg.data.data() + static_cast<size_t>(y) * msg.step;
       float* dst = out.data.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
@@ -28,12 +75,16 @@ bool depth_image_from_ros(const sensor_msgs::msg::Image& msg, DepthImage& out) {
   }
 
   if (msg.encoding == "16UC1") {
+    if (!validate_image_bounds(msg, sizeof(uint16_t))) return false;
+    out.width = w;
+    out.height = h;
+    out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
     for (int y = 0; y < h; ++y) {
-      const auto* row =
-          reinterpret_cast<const uint16_t*>(msg.data.data() + static_cast<size_t>(y) * msg.step);
+      const uint8_t* row = msg.data.data() + static_cast<size_t>(y) * msg.step;
       float* dst = out.data.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
       for (int x = 0; x < w; ++x) {
-        const uint16_t raw = row[x];
+        uint16_t raw = 0u;
+        std::memcpy(&raw, row + static_cast<size_t>(x) * sizeof(uint16_t), sizeof(uint16_t));
         dst[x] = (raw == 0u || raw == 65535u) ? 0.0f : (static_cast<float>(raw) * 0.001f);
       }
     }
@@ -47,11 +98,12 @@ bool color_image_from_ros(const sensor_msgs::msg::Image& msg, ColorImage& out) {
   const int w = static_cast<int>(msg.width);
   const int h = static_cast<int>(msg.height);
   if (w <= 0 || h <= 0) return false;
-  out.width = w;
-  out.height = h;
-  out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
 
   if (msg.encoding == "rgb8" || msg.encoding == "bgr8") {
+    if (!validate_image_bounds(msg, 3u)) return false;
+    out.width = w;
+    out.height = h;
+    out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
     const bool is_bgr = (msg.encoding == "bgr8");
     for (int y = 0; y < h; ++y) {
       const uint8_t* row = msg.data.data() + static_cast<size_t>(y) * msg.step;
@@ -67,6 +119,10 @@ bool color_image_from_ros(const sensor_msgs::msg::Image& msg, ColorImage& out) {
   }
 
   if (msg.encoding == "rgba8" || msg.encoding == "bgra8") {
+    if (!validate_image_bounds(msg, 4u)) return false;
+    out.width = w;
+    out.height = h;
+    out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
     const bool is_bgra = (msg.encoding == "bgra8");
     for (int y = 0; y < h; ++y) {
       const uint8_t* row = msg.data.data() + static_cast<size_t>(y) * msg.step;
@@ -90,6 +146,7 @@ bool mask_image_from_ros(const sensor_msgs::msg::Image& msg, MaskImage& out) {
   const int h = static_cast<int>(msg.height);
   if (w <= 0 || h <= 0) return false;
   if (msg.encoding != "mono8" && msg.encoding != "8UC1") return false;
+  if (!validate_image_bounds(msg, 1u)) return false;
   out.width = w;
   out.height = h;
   out.data.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
@@ -192,35 +249,7 @@ qublox_msgs::msg::Mesh mesh_to_ros(
   bidx.y = 0;
   bidx.z = 0;
   msg.block_indices.push_back(bidx);
-
-  qublox_msgs::msg::MeshBlock blk{};
-  const size_t nverts = mesh.vertices.size();
-  blk.vertices.resize(nverts);
-  blk.normals.resize(nverts);
-  blk.colors.resize(nverts);
-  blk.triangles.resize(nverts);
-
-  for (size_t i = 0; i < nverts; ++i) {
-    blk.vertices[i].x = mesh.vertices[i].x;
-    blk.vertices[i].y = mesh.vertices[i].y;
-    blk.vertices[i].z = mesh.vertices[i].z;
-
-    blk.normals[i].x = mesh.normals[i].x;
-    blk.normals[i].y = mesh.normals[i].y;
-    blk.normals[i].z = mesh.normals[i].z;
-
-    uint8_t r = 180, g = 180, b = 180, a = 255;
-    if (i < mesh.rgba_colors.size()) {
-      unpack_rgba8(mesh.rgba_colors[i], r, g, b, a);
-    }
-    blk.colors[i].r = static_cast<float>(r) / 255.0f;
-    blk.colors[i].g = static_cast<float>(g) / 255.0f;
-    blk.colors[i].b = static_cast<float>(b) / 255.0f;
-    blk.colors[i].a = static_cast<float>(a) / 255.0f;
-
-    blk.triangles[i] = static_cast<int32_t>(i);
-  }
-  msg.blocks.push_back(std::move(blk));
+  msg.blocks.push_back(fill_mesh_block(mesh));
   return msg;
 }
 
@@ -242,35 +271,7 @@ qublox_msgs::msg::Mesh mesh_blocks_to_ros(
     bidx.y = b.block_index.y;
     bidx.z = b.block_index.z;
     msg.block_indices.push_back(bidx);
-
-    qublox_msgs::msg::MeshBlock blk{};
-    const size_t nverts = b.mesh.vertices.size();
-    blk.vertices.resize(nverts);
-    blk.normals.resize(nverts);
-    blk.colors.resize(nverts);
-    blk.triangles.resize(nverts);
-
-    for (size_t i = 0; i < nverts; ++i) {
-      blk.vertices[i].x = b.mesh.vertices[i].x;
-      blk.vertices[i].y = b.mesh.vertices[i].y;
-      blk.vertices[i].z = b.mesh.vertices[i].z;
-
-      blk.normals[i].x = b.mesh.normals[i].x;
-      blk.normals[i].y = b.mesh.normals[i].y;
-      blk.normals[i].z = b.mesh.normals[i].z;
-
-      uint8_t r = 180, g = 180, b_c = 180, a = 255;
-      if (i < b.mesh.rgba_colors.size()) {
-        unpack_rgba8(b.mesh.rgba_colors[i], r, g, b_c, a);
-      }
-      blk.colors[i].r = static_cast<float>(r) / 255.0f;
-      blk.colors[i].g = static_cast<float>(g) / 255.0f;
-      blk.colors[i].b = static_cast<float>(b_c) / 255.0f;
-      blk.colors[i].a = static_cast<float>(a) / 255.0f;
-
-      blk.triangles[i] = static_cast<int32_t>(i);
-    }
-    msg.blocks.push_back(std::move(blk));
+    msg.blocks.push_back(fill_mesh_block(b.mesh));
   }
 
   return msg;
@@ -358,32 +359,32 @@ sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
   return msg;
 }
 
-visualization_msgs::msg::Marker dynamic_voxels_to_marker(
+sensor_msgs::msg::PointCloud2 dynamic_points_to_esdf_pointcloud2(
     const std::vector<Vec3f>& points,
-    float voxel_size_m,
-    const std_msgs::msg::Header& header) {
-  visualization_msgs::msg::Marker marker{};
-  marker.header = header;
-  marker.ns = "qublox_dynamic_occupancy";
-  marker.id = 0;
-  marker.type = visualization_msgs::msg::Marker::CUBE_LIST;
-  marker.action = points.empty() ? visualization_msgs::msg::Marker::DELETE
-                                 : visualization_msgs::msg::Marker::ADD;
-  marker.scale.x = voxel_size_m;
-  marker.scale.y = voxel_size_m;
-  marker.scale.z = voxel_size_m;
-  marker.color.r = 0.15f;
-  marker.color.g = 0.95f;
-  marker.color.b = 0.25f;
-  marker.color.a = 0.90f;
-
-  marker.points.resize(points.size());
-  for (size_t i = 0; i < points.size(); ++i) {
-    marker.points[i].x = points[i].x;
-    marker.points[i].y = points[i].y;
-    marker.points[i].z = points[i].z;
+    const std_msgs::msg::Header& header,
+    float slice_height_m) {
+  sensor_msgs::msg::PointCloud2 msg{};
+  msg.header = header;
+  msg.height = 1u;
+  msg.width = static_cast<uint32_t>(points.size());
+  msg.is_bigendian = false;
+  msg.is_dense = true;
+  msg.point_step = 16u;
+  msg.row_step = msg.point_step * msg.width;
+  msg.fields.resize(4);
+  const char* fnames[4] = {"x", "y", "z", "intensity"};
+  for (uint32_t fi = 0; fi < 4u; ++fi) {
+    msg.fields[fi].name = fnames[fi];
+    msg.fields[fi].offset = fi * 4u;
+    msg.fields[fi].datatype = sensor_msgs::msg::PointField::FLOAT32;
+    msg.fields[fi].count = 1u;
   }
-  return marker;
+  msg.data.resize(static_cast<size_t>(msg.row_step));
+  for (size_t i = 0; i < points.size(); ++i) {
+    const float vals[4] = {points[i].x, points[i].y, slice_height_m, 0.0f};
+    std::memcpy(msg.data.data() + i * 16u, vals, 16u);
+  }
+  return msg;
 }
 
 qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(

@@ -61,16 +61,21 @@ uint lookup_block_slot(ivec3 bidx) {
   return kInvalidSlot;
 }
 
+shared uint s_dst_slot;
+
 void main() {
   uint src_slot = active_slots[gl_WorkGroupID.x];
-  ivec3 src_bidx = block_meta[src_slot].xyz;
+  if (gl_LocalInvocationIndex == 0u) {
+    ivec3 src_bidx = block_meta[src_slot].xyz;
+    ivec3 offset = ivec3(0);
+    if (pc.axis == 0u) offset.x = pc.dir;
+    else if (pc.axis == 1u) offset.y = pc.dir;
+    else offset.z = pc.dir;
+    s_dst_slot = lookup_block_slot(src_bidx + offset);
+  }
+  barrier();
 
-  ivec3 offset = ivec3(0);
-  if (pc.axis == 0u) offset.x = pc.dir;
-  else if (pc.axis == 1u) offset.y = pc.dir;
-  else offset.z = pc.dir;
-
-  uint dst_slot = lookup_block_slot(src_bidx + offset);
+  uint dst_slot = s_dst_slot;
   if (dst_slot == kInvalidSlot || dst_slot >= pc.max_blocks) {
     return;
   }

@@ -7,6 +7,11 @@ const uint kVoxelsPerBlock = 512u;
 const uint kEmptyKey = 0xFFFFFFFFu;
 const uint kTombstoneKey = 0xFFFFFFFEu;
 const uint kInvalidSlot = 0xFFFFFFFFu;
+const uint kHashMaxProbe = 128u;
+
+int floor_div8(int a) {
+  return (a >= 0) ? (a >> 3) : -(((-a) + 7) >> 3);
+}
 
 // Packs 3D signed block index in [-512, +511] into 30 bits (top 2 bits always 00).
 // Returns kEmptyKey if out of representable range.

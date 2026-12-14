@@ -639,119 +639,17 @@ DispatchTiming VulkanContext::dispatch_sync(
     uint32_t group_count_x,
     uint32_t group_count_y,
     uint32_t group_count_z) const {
-  if (buffers.size() != pipeline.binding_count) {
-    throw std::runtime_error("Buffer count does not match pipeline binding count.");
+  BatchDispatchItem item{};
+  item.pipeline = &pipeline;
+  item.buffers = buffers;
+  if (push_constants != nullptr && push_constant_size > 0u) {
+    const auto* bytes = static_cast<const uint8_t*>(push_constants);
+    item.push_constants.assign(bytes, bytes + push_constant_size);
   }
-
-  VkDescriptorSetAllocateInfo ds_alloc{};
-  ds_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-  ds_alloc.descriptorPool = descriptor_pool_;
-  ds_alloc.descriptorSetCount = 1;
-  ds_alloc.pSetLayouts = &pipeline.descriptor_set_layout;
-
-  VkDescriptorSet desc_set = VK_NULL_HANDLE;
-  check_vk(vkAllocateDescriptorSets(device_, &ds_alloc, &desc_set), "vkAllocateDescriptorSets");
-
-  std::vector<VkDescriptorBufferInfo> buf_infos(buffers.size());
-  std::vector<VkWriteDescriptorSet> writes(buffers.size());
-  for (size_t i = 0; i < buffers.size(); ++i) {
-    buf_infos[i].buffer = buffers[i]->handle;
-    buf_infos[i].offset = 0;
-    buf_infos[i].range = buffers[i]->size;
-
-    writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[i].dstSet = desc_set;
-    writes[i].dstBinding = static_cast<uint32_t>(i);
-    writes[i].descriptorCount = 1;
-    writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    writes[i].pBufferInfo = &buf_infos[i];
-  }
-  vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
-
-  VkCommandBufferAllocateInfo cb_alloc{};
-  cb_alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  cb_alloc.commandPool = command_pool_;
-  cb_alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  cb_alloc.commandBufferCount = 1;
-
-  VkCommandBuffer cmd = VK_NULL_HANDLE;
-  check_vk(vkAllocateCommandBuffers(device_, &cb_alloc, &cmd), "vkAllocateCommandBuffers");
-
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  check_vk(vkBeginCommandBuffer(cmd, &begin_info), "vkBeginCommandBuffer");
-
-  if (timestamp_query_pool_ != VK_NULL_HANDLE) {
-    vkCmdResetQueryPool(cmd, timestamp_query_pool_, 0, 2);
-    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamp_query_pool_, 0);
-  }
-
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline);
-  vkCmdBindDescriptorSets(
-      cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.pipeline_layout, 0, 1, &desc_set, 0, nullptr);
-  if (push_constants != nullptr && push_constant_size > 0) {
-    vkCmdPushConstants(
-        cmd, pipeline.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_constant_size,
-        push_constants);
-  }
-  vkCmdDispatch(cmd, group_count_x, group_count_y, group_count_z);
-
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
-  vkCmdPipelineBarrier(
-      cmd,
-      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-      VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-      0,
-      1, &barrier,
-      0, nullptr,
-      0, nullptr);
-
-  if (timestamp_query_pool_ != VK_NULL_HANDLE) {
-    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, timestamp_query_pool_, 1);
-  }
-
-  check_vk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
-
-  check_vk(vkResetFences(device_, 1, &fence_), "vkResetFences");
-
-  VkSubmitInfo submit{};
-  submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit.commandBufferCount = 1;
-  submit.pCommandBuffers = &cmd;
-
-  const auto t0 = std::chrono::steady_clock::now();
-  check_vk(vkQueueSubmit(compute_queue_, 1, &submit, fence_), "vkQueueSubmit");
-  check_vk(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-  const auto t1 = std::chrono::steady_clock::now();
-
-  DispatchTiming timing{};
-  timing.host_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-
-  if (timestamp_query_pool_ != VK_NULL_HANDLE) {
-    uint64_t timestamps[2] = {0, 0};
-    VkResult qres = vkGetQueryPoolResults(
-        device_,
-        timestamp_query_pool_,
-        0,
-        2,
-        sizeof(timestamps),
-        timestamps,
-        sizeof(uint64_t),
-        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-    if (qres == VK_SUCCESS && timestamps[1] >= timestamps[0]) {
-      const double ns = static_cast<double>(timestamps[1] - timestamps[0]) *
-                        static_cast<double>(active_device_info_.timestamp_period_ns);
-      timing.gpu_ms = ns * 1e-6;
-    }
-  }
-
-  vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
-  vkFreeDescriptorSets(device_, descriptor_pool_, 1, &desc_set);
-  return timing;
+  item.group_count_x = group_count_x;
+  item.group_count_y = group_count_y;
+  item.group_count_z = group_count_z;
+  return dispatch_batch_sync({item});
 }
 
 DispatchTiming VulkanContext::dispatch_batch_sync(
@@ -759,9 +657,26 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
   if (items.empty()) {
     return DispatchTiming{};
   }
+  std::lock_guard<std::mutex> lock(dispatch_mutex_);
 
   std::vector<VkDescriptorSet> desc_sets;
   desc_sets.reserve(items.size());
+  VkCommandBuffer cmd = VK_NULL_HANDLE;
+  struct DispatchGuard {
+    VkDevice dev;
+    VkCommandPool cp;
+    VkDescriptorPool dp;
+    VkCommandBuffer& cmd_ref;
+    std::vector<VkDescriptorSet>& ds_ref;
+    ~DispatchGuard() {
+      if (cmd_ref != VK_NULL_HANDLE) {
+        vkFreeCommandBuffers(dev, cp, 1, &cmd_ref);
+      }
+      if (!ds_ref.empty()) {
+        vkFreeDescriptorSets(dev, dp, static_cast<uint32_t>(ds_ref.size()), ds_ref.data());
+      }
+    }
+  } guard{device_, command_pool_, descriptor_pool_, cmd, desc_sets};
 
   VkCommandBufferAllocateInfo cb_alloc{};
   cb_alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -769,7 +684,6 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
   cb_alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   cb_alloc.commandBufferCount = 1;
 
-  VkCommandBuffer cmd = VK_NULL_HANDLE;
   check_vk(vkAllocateCommandBuffers(device_, &cb_alloc, &cmd), "vkAllocateCommandBuffers(batch)");
 
   VkCommandBufferBeginInfo begin_info{};
@@ -890,11 +804,6 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
     }
   }
 
-  vkFreeCommandBuffers(device_, command_pool_, 1, &cmd);
-  if (!desc_sets.empty()) {
-    vkFreeDescriptorSets(
-        device_, descriptor_pool_, static_cast<uint32_t>(desc_sets.size()), desc_sets.data());
-  }
   return timing;
 }
 

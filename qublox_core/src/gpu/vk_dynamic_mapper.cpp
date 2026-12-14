@@ -38,7 +38,6 @@ VulkanDynamicLayer::VulkanDynamicLayer(
   pipe_esdf_edt_2d_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_edt_2d_pass.comp.spv"), 2, 24);
 
-  buf_active_slots_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
   buf_linear_slots_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
   auto* lin = static_cast<uint32_t*>(buf_linear_slots_.mapped);
   for (uint32_t i = 0u; i < max_blocks_; ++i) {
@@ -63,7 +62,6 @@ VulkanDynamicLayer::~VulkanDynamicLayer() {
   ctx_.destroy_buffer(buf_freespace_pool_);
   ctx_.destroy_buffer(buf_occ_pool_);
   ctx_.destroy_buffer(buf_linear_slots_);
-  ctx_.destroy_buffer(buf_active_slots_);
 
   ctx_.destroy_compute_pipeline(pipe_esdf_edt_2d_);
   ctx_.destroy_compute_pipeline(pipe_esdf_squash_2d_);

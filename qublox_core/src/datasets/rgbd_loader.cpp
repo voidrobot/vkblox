@@ -152,6 +152,8 @@ DepthImage load_depth_png_16bit(
   if (pg.info == nullptr) {
     throw std::runtime_error("png_create_info_struct failed for: " + path.string());
   }
+  std::vector<uint16_t> raw;
+  std::vector<png_bytep> row_ptrs;
   if (setjmp(png_jmpbuf(pg.png))) {
     throw std::runtime_error("libpng read error on depth PNG: " + path.string());
   }
@@ -172,8 +174,8 @@ DepthImage load_depth_png_16bit(
   png_set_swap(pg.png);
   png_read_update_info(pg.png, pg.info);
 
-  std::vector<uint16_t> raw(static_cast<size_t>(width) * static_cast<size_t>(height));
-  std::vector<png_bytep> row_ptrs(height);
+  raw.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+  row_ptrs.resize(height);
   for (uint32_t y = 0; y < height; ++y) {
     row_ptrs[y] = reinterpret_cast<png_bytep>(&raw[static_cast<size_t>(y) * width]);
   }
@@ -203,6 +205,8 @@ ColorImage load_color_png_rgba8(const std::filesystem::path& path) {
   if (pg.info == nullptr) {
     throw std::runtime_error("png_create_info_struct failed for: " + path.string());
   }
+  ColorImage img{};
+  std::vector<png_bytep> row_ptrs;
   if (setjmp(png_jmpbuf(pg.png))) {
     throw std::runtime_error("libpng read error on color PNG: " + path.string());
   }
@@ -229,8 +233,8 @@ ColorImage load_color_png_rgba8(const std::filesystem::path& path) {
 
   png_read_update_info(pg.png, pg.info);
 
-  ColorImage img(static_cast<int>(width), static_cast<int>(height), 0xFF000000u);
-  std::vector<png_bytep> row_ptrs(height);
+  img = ColorImage(static_cast<int>(width), static_cast<int>(height), 0xFF000000u);
+  row_ptrs.resize(height);
   for (uint32_t y = 0; y < height; ++y) {
     row_ptrs[y] = reinterpret_cast<png_bytep>(&img.data[static_cast<size_t>(y) * width]);
   }

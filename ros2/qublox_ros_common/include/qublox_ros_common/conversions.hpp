@@ -60,10 +60,10 @@ sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
     const std_msgs::msg::Header& header,
     float slice_height_m = 0.25f);
 
-visualization_msgs::msg::Marker dynamic_voxels_to_marker(
+sensor_msgs::msg::PointCloud2 dynamic_points_to_esdf_pointcloud2(
     const std::vector<Vec3f>& points,
-    float voxel_size_m,
-    const std_msgs::msg::Header& header);
+    const std_msgs::msg::Header& header,
+    float slice_height_m = 0.09f);
 
 qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
     const std::vector<Vec3f>& points,

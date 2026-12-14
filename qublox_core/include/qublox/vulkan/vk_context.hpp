@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -175,6 +176,7 @@ class VulkanContext {
   bool dmabuf_import_enabled_ = false;
   std::vector<VulkanDeviceInfo> all_devices_;
   VulkanDeviceInfo active_device_info_;
+  mutable std::mutex dispatch_mutex_;
 };
 
 }  // namespace qublox::vk

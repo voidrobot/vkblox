@@ -89,7 +89,6 @@ class VulkanDynamicLayer {
   vk::ComputePipeline pipe_esdf_squash_2d_{};
   vk::ComputePipeline pipe_esdf_edt_2d_{};
 
-  vk::Buffer buf_active_slots_{};
   vk::Buffer buf_linear_slots_{};
   vk::Buffer buf_occ_pool_{};
   vk::Buffer buf_freespace_pool_{};

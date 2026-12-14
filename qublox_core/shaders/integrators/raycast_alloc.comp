@@ -9,7 +9,7 @@ layout(std430, set = 0, binding = 0) readonly buffer DepthBuffer {
   float depth_data[];
 };
 
-layout(std430, set = 0, binding = 1) buffer HashKeysBuffer {
+layout(std430, set = 0, binding = 1) coherent buffer HashKeysBuffer {
   uint hash_keys[];
 };
 
@@ -76,8 +76,33 @@ void touch_or_insert_block(ivec3 bidx) {
   uint frame_id = fp.img_info.w;
   uint max_blocks = fp.map_params.y;
 
-  // Linear probing (bounded to avoid infinite loop on full table).
-  for (uint probe = 0u; probe < 128u; ++probe) {
+  // Phase 1: probe until kEmptyKey to check if key already exists (prevents duplicates past tombstones),
+  // remembering the first tombstone slot encountered.
+  uint first_tomb = kInvalidSlot;
+  uint empty_slot = kInvalidSlot;
+  for (uint probe = 0u; probe < kHashMaxProbe; ++probe) {
+    uint cur = hash_keys[idx];
+    if (cur == key) {
+      hash_touched[idx] = frame_id;
+      return;
+    }
+    if (cur == kTombstoneKey && first_tomb == kInvalidSlot) {
+      first_tomb = idx;
+    } else if (cur == kEmptyKey) {
+      empty_slot = idx;
+      break;
+    }
+    idx = (idx + 1u) & mask;
+  }
+
+  uint start_idx = (first_tomb != kInvalidSlot) ? first_tomb : empty_slot;
+  if (start_idx == kInvalidSlot) {
+    return;
+  }
+
+  // Phase 2: atomically claim a slot starting from first_tomb or empty_slot.
+  idx = start_idx;
+  for (uint probe = 0u; probe < kHashMaxProbe; ++probe) {
     uint cur = hash_keys[idx];
     if (cur == key) {
       hash_touched[idx] = frame_id;
@@ -102,11 +127,11 @@ void touch_or_insert_block(ivec3 bidx) {
         }
 
         if (pool_slot >= max_blocks) {
-          // Pool exhausted: release hash slot as tombstone and record overflow.
+          // Pool exhausted: release hash slot atomically as tombstone and record overflow.
           atomicMin(alloc_state.allocated_blocks, max_blocks);
           atomicAdd(alloc_state.overflow_count, 1u);
           hash_values[idx] = kInvalidSlot;
-          hash_keys[idx] = kTombstoneKey;
+          atomicExchange(hash_keys[idx], kTombstoneKey);
           return;
         }
 
@@ -133,7 +158,7 @@ void main() {
   float d = depth_data[v * width + u];
   float min_d = fp.integ_params.z;
   float max_d = fp.integ_params.w;
-  if (d <= min_d) {
+  if (!(d > min_d)) {
     return;
   }
   if (d > max_d) {

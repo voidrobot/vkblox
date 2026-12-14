@@ -97,7 +97,7 @@ void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
   }
 
   float d_meas = depth_data[pix];
-  if (d_meas <= 0.0 || abs(d_meas - p_c.z) > trunc_dist) {
+  if (!(d_meas > 0.0) || !(abs(d_meas - p_c.z) <= trunc_dist)) {
     return;
   }
 

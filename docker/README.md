@@ -48,7 +48,7 @@ xhost +local:docker
 # RViz2 실행
 docker compose -f docker/compose.yaml run --rm dev bash -c "
   source /opt/ros/jazzy/setup.bash &&
-  rviz2 -d /workspace/qublox/ros2/qublox_examples/rviz/quickstart.rviz
+  rviz2 -d /workspace/qublox/ros2/qublox_examples/rviz/isaac_sim_warehouse.rviz
 "
 
 # 외부 데이터셋 디렉터리를 마운트하여 rosbag 재생

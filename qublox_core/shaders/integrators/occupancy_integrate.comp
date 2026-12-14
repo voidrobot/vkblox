@@ -86,7 +86,7 @@ void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
 
   uint pix = uint(vf) * width + uint(uf);
   float d_meas = depth_data[pix];
-  if (d_meas < min_d || d_meas > max_d) {
+  if (!(d_meas >= min_d && d_meas <= max_d)) {
     return;
   }
 
@@ -96,10 +96,7 @@ void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
-  uint gidx = slot * kVoxelsPerBlock + v_lin;
-  float cur = log_odds[gidx];
   float delta = 0.0;
-
   if (pc.mask_only != 0u) {
     // Dynamic layer (aligned with upstream nvblox):
     // Only voxels on/just behind masked depth surface become occupied; free space in front is cleared.
@@ -114,6 +111,8 @@ void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
     delta = (sdf <= 0.0) ? pc.occupied_log_odds : pc.free_log_odds;
   }
 
+  uint gidx = slot * kVoxelsPerBlock + v_lin;
+  float cur = log_odds[gidx];
   log_odds[gidx] = clamp(cur + delta, pc.min_log_odds, pc.max_log_odds);
 }
 

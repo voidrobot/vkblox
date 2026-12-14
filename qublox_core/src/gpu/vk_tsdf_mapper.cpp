@@ -394,10 +394,18 @@ double VulkanTsdfMapper::integrate_color(
   if (last_visible_count_ == 0u || color.empty()) {
     return 0.0;
   }
+  if (static_cast<uint32_t>(color.width) > config_.max_image_width ||
+      static_cast<uint32_t>(color.height) > config_.max_image_height ||
+      (!depth.empty() && (static_cast<uint32_t>(depth.width) > config_.max_image_width ||
+                          static_cast<uint32_t>(depth.height) > config_.max_image_height))) {
+    throw std::runtime_error("Input color/depth image exceeds configured max_image dimensions.");
+  }
   const bool has_mask = (dynamic_mask != nullptr && !dynamic_mask->empty());
   upload_frame_params(camera, T_L_C, has_mask);
   std::memcpy(buf_color_.mapped, color.data.data(), color.data.size() * sizeof(uint32_t));
-  std::memcpy(buf_depth_.mapped, depth.data.data(), depth.data.size() * sizeof(float));
+  if (!depth.data.empty()) {
+    std::memcpy(buf_depth_.mapped, depth.data.data(), depth.data.size() * sizeof(float));
+  }
   if (has_mask) {
     upload_mask(dynamic_mask, color.width, color.height);
   }
@@ -444,7 +452,24 @@ uint32_t VulkanTsdfMapper::decay_blocks(
       sizeof(pc),
       (config_.hash_capacity + 255u) / 256u);
 
-  return alloc_state->evicted_count - evicted_before;
+  const uint32_t evicted = alloc_state->evicted_count - evicted_before;
+  if (evicted > 0u) {
+    // Clear mesh dirty flags for any slots that are no longer live in the hash table.
+    std::vector<uint8_t> live(config_.max_blocks, 0u);
+    const auto* keys = static_cast<const uint32_t*>(buf_hash_keys_.mapped);
+    const auto* vals = static_cast<const uint32_t*>(buf_hash_values_.mapped);
+    for (uint32_t i = 0u; i < config_.hash_capacity; ++i) {
+      if (keys[i] < kTombstoneKey && vals[i] < config_.max_blocks) {
+        live[vals[i]] = 1u;
+      }
+    }
+    for (uint32_t s = 0u; s < config_.max_blocks; ++s) {
+      if (!live[s]) {
+        mesh_dirty_flags_[s] = 0u;
+      }
+    }
+  }
+  return evicted;
 }
 
 uint32_t VulkanTsdfMapper::active_block_count() const {

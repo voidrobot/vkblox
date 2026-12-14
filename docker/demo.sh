@@ -95,6 +95,16 @@ ensure_ros_container() {
   echo "${cid}"
 }
 
+stop_ros_on_target() {
+  local target_host="$1"
+  if [[ -z "${target_host}" ]]; then
+    return 0
+  fi
+  ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
+    "pkill -f '[q]ublox_node|[i]saac_sim_qublox_target.launch.py|[f]ront_cam_rgb_to_optical_tf' 2>/dev/null || true" \
+    </dev/null >/dev/null 2>&1 || true
+}
+
 stop_ros_in_container() {
   local service="$1"
   local cid
@@ -102,8 +112,9 @@ stop_ros_in_container() {
   if [[ -z "${cid}" ]]; then
     return 0
   fi
+  # Bracketed first characters prevent pkill -f from matching its own parent bash -c command line.
   docker exec "${cid}" bash -c '
-    PAT="ros2 launch|rviz2|component_container|nvblox_node|qublox_node|bt_navigator|controller_server|planner_server|behavior_server|smoother_server|waypoint_follower|velocity_smoother|collision_monitor|docking_server|lifecycle_manager|static_transform_publisher|semantic_label_conversion"
+    PAT="[r]os2 launch|[r]viz2|[c]omponent_container|[n]vblox_node|[q]ublox_node|[b]t_navigator|[c]ontroller_server|[p]lanner_server|[b]ehavior_server|[s]moother_server|[w]aypoint_follower|[v]elocity_smoother|[c]ollision_monitor|[d]ocking_server|[l]ifecycle_manager|[s]tatic_transform_publisher|[s]emantic_label_conversion"
     pkill -INT -f "${PAT}" 2>/dev/null || true
     sleep 1
     pkill -TERM -f "${PAT}" 2>/dev/null || true
@@ -379,11 +390,11 @@ cmd_qublox() {
   if [[ -n "${target_host}" ]]; then
     local dds_profile="${QUBLOX_DDS_PROFILE:-fastdds_udp.xml}"
     echo "[demo] Starting qublox_node on target '${target_host}' (${remote_root}, DDS=${dds_profile})..."
-    ssh -tt -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
+    ssh -T -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
       "source /opt/ros/jazzy/setup.bash && \
        source ${remote_root}/install_ros2/setup.bash && \
        export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/qublox_examples/share/qublox_examples/config/${dds_profile} && \
-       ros2 launch qublox_examples isaac_sim_qublox_target.launch.py" &
+       ros2 launch qublox_examples isaac_sim_qublox_target.launch.py" </dev/null &
     remote_pid=$!
     sleep 2
   fi

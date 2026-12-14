@@ -63,21 +63,20 @@ class QubloxNode : public rclcpp::Node {
   std::string input_qos_ = "DEFAULT";
   std::chrono::steady_clock::time_point last_color_integ_time_{};
 
-  // Vulkan core components
+  // Vulkan core components (protected by gpu_mutex_)
   std::mutex gpu_mutex_;
   std::unique_ptr<vk::VulkanContext> vk_ctx_;
   std::unique_ptr<gpu::VulkanTsdfMapper> mapper_;
   std::unique_ptr<gpu::VulkanEsdfIntegrator> esdf_int_;
   std::unique_ptr<gpu::VulkanMeshExtractor> mesh_ext_;
   std::unique_ptr<gpu::VulkanDynamicLayer> dyn_layer_;
+  uint64_t integrated_frames_ = 0;
 
   // Cached sensor state (protected by sensor_mutex_, never blocked by GPU work)
   std::mutex sensor_mutex_;
   std::optional<Camera> latest_camera_;
-  std::optional<ColorImage> latest_color_;
-  std::optional<MaskImage> latest_mask_;
-  uint64_t integrated_frames_ = 0;
-  uint64_t last_esdf_frame_ = 0;
+  std::shared_ptr<const ColorImage> latest_color_;
+  std::shared_ptr<const MaskImage> latest_mask_;
 
   // ROS 2 interfaces
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;

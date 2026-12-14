@@ -20,10 +20,9 @@ layout(push_constant) uniform PushConstants {
   uint max_dist_sq_vox;
 } pc;
 
-const uint kDistMask     = 0x00FFFFFFu;
-const uint kFlagMask     = 0xFF000000u;
-const uint kFlagObserved = 1u << 24u;
-const uint kFlagSite     = 1u << 25u;
+const uint kDistMask = 0x00FFFFFFu;
+const uint kFlagMask = 0xFF000000u;
+const uint kFlagSite = 1u << 25u;
 
 shared ivec4 s_vox[8][8][8];
 

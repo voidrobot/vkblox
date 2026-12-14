@@ -90,17 +90,16 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
   }
 
   uint global_vox_idx = slot * kVoxelsPerBlock + v_lin;
-  vec2 vox = tsdf_voxels[global_vox_idx];
-
   float d_meas = depth_data[pix];
-  if (d_meas <= 0.0) {
+  if (isnan(d_meas) || d_meas <= 0.0) {
     if (fp.integ_params2.y >= 0.0) {
+      vec2 vox = tsdf_voxels[global_vox_idx];
       vox.y *= fp.integ_params2.y;
       tsdf_voxels[global_vox_idx] = vox;
     }
     return;
   }
-  if (d_meas < min_d) {
+  if (!(d_meas >= min_d)) {
     return;
   }
 
@@ -115,6 +114,7 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
+  vec2 vox = tsdf_voxels[global_vox_idx];
   float w_sum = w_meas + vox.y;
   float fused = (sdf * w_meas + vox.x * vox.y) / w_sum;
   fused = clamp(fused, -trunc_dist, trunc_dist);

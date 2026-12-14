@@ -62,10 +62,6 @@ uint lookup_block_slot(ivec3 bidx) {
   return kInvalidSlot;
 }
 
-int floor_div8(int a) {
-  return (a >= 0) ? (a >> 3) : -(((-a) + 7) >> 3);
-}
-
 void main() {
   uint gx = gl_GlobalInvocationID.x;
   uint gy = gl_GlobalInvocationID.y;

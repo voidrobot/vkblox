@@ -163,8 +163,8 @@ void QubloxNode::on_camera_info(const sensor_msgs::msg::CameraInfo::ConstSharedP
 }
 
 void QubloxNode::on_color_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
-  ColorImage color{};
-  if (!color_image_from_ros(*msg, color)) {
+  auto color = std::make_shared<ColorImage>();
+  if (!color_image_from_ros(*msg, *color)) {
     return;
   }
   std::lock_guard<std::mutex> lock(sensor_mutex_);
@@ -172,8 +172,8 @@ void QubloxNode::on_color_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 }
 
 void QubloxNode::on_mask_image(const sensor_msgs::msg::Image::ConstSharedPtr& msg) {
-  MaskImage mask{};
-  if (!mask_image_from_ros(*msg, mask)) {
+  auto mask = std::make_shared<MaskImage>();
+  if (!mask_image_from_ros(*msg, *mask)) {
     return;
   }
   std::lock_guard<std::mutex> lock(sensor_mutex_);
@@ -208,20 +208,20 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 
   const Transform T_L_C = transform_from_ros(tf_stamped);
 
-  // Snapshot latest camera/color/mask without blocking on gpu_mutex_.
+  // Snapshot latest camera/color/mask in O(1) without deep-copying images or blocking on gpu_mutex_.
   std::optional<Camera> cam_opt;
-  std::optional<ColorImage> color_copy;
-  std::optional<MaskImage> mask_copy;
+  std::shared_ptr<const ColorImage> color_ref;
+  std::shared_ptr<const MaskImage> mask_ref;
   {
     std::lock_guard<std::mutex> slock(sensor_mutex_);
     cam_opt = latest_camera_;
-    if (latest_color_.has_value() &&
+    if (latest_color_ &&
         latest_color_->width == depth.width && latest_color_->height == depth.height) {
-      color_copy = latest_color_;
+      color_ref = latest_color_;
     }
-    if (mapping_type_ == "dynamic" && latest_mask_.has_value() &&
+    if (mapping_type_ == "dynamic" && latest_mask_ &&
         latest_mask_->width == depth.width && latest_mask_->height == depth.height) {
-      mask_copy = latest_mask_;
+      mask_ref = latest_mask_;
     }
   }
   if (!cam_opt.has_value()) {
@@ -230,19 +230,19 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 
   const Camera cam = *cam_opt;
   const bool is_dynamic = (mapping_type_ == "dynamic");
-  const MaskImage* mask_ptr = mask_copy.has_value() ? &(*mask_copy) : nullptr;
+  const MaskImage* mask_ptr = mask_ref.get();
 
   {
     std::lock_guard<std::mutex> lock(gpu_mutex_);
     mapper_->integrate_depth(depth, cam, T_L_C, mask_ptr);
 
     // Throttle color integration to integrate_color_rate_hz_ (upstream nvblox_base.yaml: 5.0 Hz).
-    if (integrate_color_rate_hz_ > 0.0f && color_copy.has_value()) {
+    if (integrate_color_rate_hz_ > 0.0f && color_ref) {
       const auto now_tp = std::chrono::steady_clock::now();
       const double dt_s = std::chrono::duration<double>(now_tp - last_color_integ_time_).count();
       if (last_color_integ_time_.time_since_epoch().count() == 0 ||
           dt_s >= (1.0 / static_cast<double>(integrate_color_rate_hz_))) {
-        mapper_->integrate_color(*color_copy, depth, cam, T_L_C, mask_ptr);
+        mapper_->integrate_color(*color_ref, depth, cam, T_L_C, mask_ptr);
         last_color_integ_time_ = now_tp;
       }
     }
@@ -258,12 +258,16 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
   }
 
   if (pub_depth_overlay_->get_subscription_count() > 0u) {
+    std_msgs::msg::Header ovl_hdr = msg->header;
+    ovl_hdr.stamp = this->now();
     // Upstream nvblox image_masker.cu L158: max_depth_display_m = 20.0f
     pub_depth_overlay_->publish(depth_mask_overlay_to_ros(
-        depth, mask_ptr, msg->header, 20.0f));
+        depth, mask_ptr, ovl_hdr, 20.0f));
   }
-  if (color_copy.has_value() && pub_color_overlay_->get_subscription_count() > 0u) {
-    pub_color_overlay_->publish(color_mask_overlay_to_ros(*color_copy, mask_ptr, msg->header));
+  if (color_ref && pub_color_overlay_->get_subscription_count() > 0u) {
+    std_msgs::msg::Header ovl_hdr = msg->header;
+    ovl_hdr.stamp = this->now();
+    pub_color_overlay_->publish(color_mask_overlay_to_ros(*color_ref, mask_ptr, ovl_hdr));
   }
   if (pub_back_projected_depth_->get_subscription_count() > 0u) {
     std_msgs::msg::Header world_hdr = msg->header;
@@ -340,7 +344,6 @@ void QubloxNode::on_esdf_timer() {
     if (need_dyn_layer || need_dyn_esdf) {
       dyn_layer_->extract_dynamic_occupied_points(*mapper_, dyn_pts);
     }
-    last_esdf_frame_ = integrated_frames_;
   }
 
   // Serialize and publish outside gpu_mutex_ so depth integration never starves!
@@ -362,12 +365,14 @@ void QubloxNode::on_esdf_timer() {
     }
   }
   pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
-  if (pub_esdf_grid_->get_subscription_count() > 0u) {
-    pub_esdf_grid_->publish(slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_));
-  }
-  if (pub_combined_occ_grid_->get_subscription_count() > 0u) {
-    pub_combined_occ_grid_->publish(
-        slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_));
+  const bool need_esdf_grid = (pub_esdf_grid_->get_subscription_count() > 0u);
+  const bool need_comb_grid = (pub_combined_occ_grid_->get_subscription_count() > 0u);
+  const bool need_dyn_grid = (pub_dynamic_occ_grid_->get_subscription_count() > 0u && !dyn_pts.empty());
+  if (need_esdf_grid || need_comb_grid || need_dyn_grid) {
+    const auto grid_msg = slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_);
+    if (need_esdf_grid) pub_esdf_grid_->publish(grid_msg);
+    if (need_comb_grid) pub_combined_occ_grid_->publish(grid_msg);
+    if (need_dyn_grid) pub_dynamic_occ_grid_->publish(grid_msg);
   }
   if (pub_combined_esdf_pc_->get_subscription_count() > 0u) {
     pub_combined_esdf_pc_->publish(
@@ -392,37 +397,24 @@ void QubloxNode::on_esdf_timer() {
       pub_dynamic_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
     }
   }
-  if (pub_dynamic_occ_grid_->get_subscription_count() > 0u && !dyn_pts.empty()) {
-    pub_dynamic_occ_grid_->publish(
-        slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_));
-  }
   if (pub_dynamic_esdf_pc_->get_subscription_count() > 0u) {
-    sensor_msgs::msg::PointCloud2 dyn_pc{};
-    dyn_pc.header = header;
-    dyn_pc.height = 1u;
-    dyn_pc.width = static_cast<uint32_t>(dyn_pts.size());
-    dyn_pc.is_bigendian = false;
-    dyn_pc.is_dense = true;
-    dyn_pc.point_step = 16u;
-    dyn_pc.row_step = dyn_pc.point_step * dyn_pc.width;
-    dyn_pc.fields.resize(4);
-    const char* fnames[4] = {"x", "y", "z", "intensity"};
-    for (uint32_t fi = 0; fi < 4u; ++fi) {
-      dyn_pc.fields[fi].name = fnames[fi];
-      dyn_pc.fields[fi].offset = fi * 4u;
-      dyn_pc.fields[fi].datatype = sensor_msgs::msg::PointField::FLOAT32;
-      dyn_pc.fields[fi].count = 1u;
-    }
-    dyn_pc.data.resize(static_cast<size_t>(dyn_pc.row_step));
-    for (size_t i = 0; i < dyn_pts.size(); ++i) {
-      const float vals[4] = {dyn_pts[i].x, dyn_pts[i].y, esdf_slice_height_, 0.0f};
-      std::memcpy(dyn_pc.data.data() + i * 16u, vals, 16u);
-    }
-    pub_dynamic_esdf_pc_->publish(dyn_pc);
+    pub_dynamic_esdf_pc_->publish(
+        dynamic_points_to_esdf_pointcloud2(dyn_pts, header, esdf_slice_height_));
   }
 }
 
 void QubloxNode::on_mesh_timer() {
+  const size_t mesh_subs = pub_mesh_->get_subscription_count();
+  const bool has_any_sub =
+      (mesh_subs > 0u ||
+       pub_mesh_marker_->get_subscription_count() > 0u ||
+       pub_color_layer_->get_subscription_count() > 0u ||
+       pub_tsdf_layer_->get_subscription_count() > 0u);
+  if (!has_any_sub) {
+    last_mesh_sub_count_ = 0u;
+    return;
+  }
+
   std::vector<gpu::MeshBlockData> dirty_blocks;
   io::TriangleMesh full_mesh{};
   bool new_sub = false;
@@ -434,7 +426,6 @@ void QubloxNode::on_mesh_timer() {
       return;
     }
 
-    const size_t mesh_subs = pub_mesh_->get_subscription_count();
     new_sub = (mesh_subs > last_mesh_sub_count_);
     last_mesh_sub_count_ = mesh_subs;
 
@@ -506,10 +497,12 @@ void QubloxNode::on_mesh_timer() {
 void QubloxNode::on_save_ply(
     const std::shared_ptr<qublox_msgs::srv::FilePath::Request> req,
     std::shared_ptr<qublox_msgs::srv::FilePath::Response> res) {
-  std::lock_guard<std::mutex> lock(gpu_mutex_);
   try {
     io::TriangleMesh mesh{};
-    mesh_ext_->extract_mesh(*mapper_, mesh);
+    {
+      std::lock_guard<std::mutex> lock(gpu_mutex_);
+      mesh_ext_->extract_mesh(*mapper_, mesh);
+    }
     io::write_triangle_mesh_ply(mesh, req->file_path);
     res->success = true;
   } catch (const std::exception& e) {
