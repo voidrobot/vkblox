@@ -1,4 +1,4 @@
-# Multi-stage development, testing, and reference-comparison Docker environment for qublox.
+# Multi-stage development, testing, and reference-comparison Docker environment for vkblox.
 #
 # Targets:
 #   - dev       : Pure ROS 2 Jazzy + Nav2 + RViz2 + Vulkan Compute (no NVIDIA/Isaac ROS dependency).
@@ -41,7 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN echo "source /opt/ros/jazzy/setup.bash" >> /etc/bash.bashrc
 
-WORKDIR /workspace/qublox
+WORKDIR /workspace/vkblox
 
 CMD ["/bin/bash"]
 
@@ -75,6 +75,6 @@ RUN curl -fsSL "${CUDA_KEYRING_URL}" -o /tmp/cuda-keyring.deb \
         ros-jazzy-nvblox-examples-bringup \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /workspace/qublox
+WORKDIR /workspace/vkblox
 
 CMD ["/bin/bash"]

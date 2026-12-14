@@ -1,7 +1,7 @@
-# Host-independent Docker Compose stack for qublox development, Nav2/RViz2,
+# Host-independent Docker Compose stack for vkblox development, Nav2/RViz2,
 # Isaac ROS nvblox A/B comparison, and Isaac Sim 6.2.0 simulation.
 #
-# Quick commands (run from qublox/ or pass -f qublox/docker/compose.yaml):
+# Quick commands (run from vkblox/ or pass -f vkblox/docker/compose.yaml):
 #   Build dev image          : docker compose build dev
 #   Interactive dev shell    : docker compose run --rm dev
 #   Build Isaac ROS ref      : docker compose --profile isaac-ros build isaac-ros
@@ -10,7 +10,7 @@
 
 services:
   dev:
-    image: qublox-dev:jazzy
+    image: vkblox-dev:jazzy
     build:
       context: .
       dockerfile: Dockerfile
@@ -25,20 +25,20 @@ services:
       - DISPLAY=${DISPLAY:-:0}
       - QT_X11_NO_MITSHM=1
       - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/${QUBLOX_DDS_PROFILE:-fastdds_udp.xml}
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/vkblox/${VKBLOX_DDS_PROFILE:-fastdds_udp.xml}
     volumes:
-      - ..:/workspace/qublox:rw
-      - ../ros2/qublox_examples/config/fastdds_local.xml:/etc/qublox/fastdds_local.xml:ro
-      - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - ..:/workspace/vkblox:rw
+      - ../ros2/vkblox_examples/config/fastdds_local.xml:/etc/vkblox/fastdds_local.xml:ro
+      - ../ros2/vkblox_examples/config/fastdds_udp.xml:/etc/vkblox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - ${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}:/root/.nv/ComputeCache:rw
+      - ${VKBLOX_NV_CACHE_DIR:-${HOME}/.cache/vkblox-nv-compute}:/root/.nv/ComputeCache:rw
     devices:
       - /dev/dri:/dev/dri
-    working_dir: /workspace/qublox
+    working_dir: /workspace/vkblox
 
   isaac-ros:
     profiles: ["isaac-ros"]
-    image: qublox-isaac-ros:jazzy
+    image: vkblox-isaac-ros:jazzy
     build:
       context: .
       dockerfile: Dockerfile
@@ -53,16 +53,16 @@ services:
       - DISPLAY=${DISPLAY:-:0}
       - QT_X11_NO_MITSHM=1
       - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/${QUBLOX_DDS_PROFILE:-fastdds_udp.xml}
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/vkblox/${VKBLOX_DDS_PROFILE:-fastdds_udp.xml}
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
     volumes:
-      - ..:/workspace/qublox:rw
-      - ../ros2/qublox_examples/config/fastdds_local.xml:/etc/qublox/fastdds_local.xml:ro
-      - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - ..:/workspace/vkblox:rw
+      - ../ros2/vkblox_examples/config/fastdds_local.xml:/etc/vkblox/fastdds_local.xml:ro
+      - ../ros2/vkblox_examples/config/fastdds_udp.xml:/etc/vkblox/fastdds_udp.xml:ro
       - /usr/share/vulkan/icd.d/nvidia_icd.json:/usr/share/vulkan/icd.d/nvidia_icd.json:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - ${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}:/root/.nv/ComputeCache:rw
+      - ${VKBLOX_NV_CACHE_DIR:-${HOME}/.cache/vkblox-nv-compute}:/root/.nv/ComputeCache:rw
     deploy:
       resources:
         reservations:
@@ -70,7 +70,7 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    working_dir: /workspace/qublox
+    working_dir: /workspace/vkblox
 
   isaac-sim:
     profiles: ["sim"]
@@ -85,17 +85,17 @@ services:
       - PRIVACY_CONSENT=Y
       - DISPLAY=${DISPLAY:-:0}
       - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/qublox/${QUBLOX_DDS_PROFILE:-fastdds_udp.xml}
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/etc/vkblox/${VKBLOX_DDS_PROFILE:-fastdds_udp.xml}
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
     volumes:
       - ./scripts:/workspace/scripts:ro
-      - ../ros2/qublox_examples/config/fastdds_local.xml:/etc/qublox/fastdds_local.xml:ro
-      - ../ros2/qublox_examples/config/fastdds_udp.xml:/etc/qublox/fastdds_udp.xml:ro
+      - ../ros2/vkblox_examples/config/fastdds_local.xml:/etc/vkblox/fastdds_local.xml:ro
+      - ../ros2/vkblox_examples/config/fastdds_udp.xml:/etc/vkblox/fastdds_udp.xml:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-      - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/cache:/isaac-sim/.cache:rw
-      - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/kit:/isaac-sim/kit/cache:rw
-      - ${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}/computecache:/isaac-sim/.nv/ComputeCache:rw
+      - ${VKBLOX_SIM_CACHE_DIR:-${HOME}/.cache/vkblox-isaac-sim}/cache:/isaac-sim/.cache:rw
+      - ${VKBLOX_SIM_CACHE_DIR:-${HOME}/.cache/vkblox-isaac-sim}/kit:/isaac-sim/kit/cache:rw
+      - ${VKBLOX_SIM_CACHE_DIR:-${HOME}/.cache/vkblox-isaac-sim}/computecache:/isaac-sim/.nv/ComputeCache:rw
     deploy:
       resources:
         reservations:

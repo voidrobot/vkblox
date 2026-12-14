@@ -24,7 +24,7 @@ from isaacsim import SimulationApp
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Launch Isaac Sim Nova Carter warehouse scene for nvblox / qublox A/B testing."
+        description="Launch Isaac Sim Nova Carter warehouse scene for nvblox / vkblox A/B testing."
     )
     parser.add_argument(
         "--scene",
@@ -127,7 +127,7 @@ def main() -> int:
         return 1
 
     usd_path = assets_root + args.scene
-    print(f"[qublox-sim] Opening stage: {usd_path}", flush=True)
+    print(f"[vkblox-sim] Opening stage: {usd_path}", flush=True)
     omni.usd.get_context().open_stage(usd_path, None)
     sim_app.update()
     sim_app.update()
@@ -148,7 +148,7 @@ def main() -> int:
     if humans_prim and humans_prim.IsValid():
         humans_prim.SetActive(False)
         print(
-            "[qublox-sim] Disabled legacy /World/Humans "
+            "[vkblox-sim] Disabled legacy /World/Humans "
             "(replacing with Isaac Sim 6.2.0 Actor SDG characters).",
             flush=True,
         )
@@ -277,13 +277,13 @@ def main() -> int:
             inav = nav.acquire_interface()
             inav.start_navmesh_baking_and_wait()
             print(
-                f"[qublox-sim] Spawned {len(skel_paths)} official 6.2.0 walking pedestrians "
+                f"[vkblox-sim] Spawned {len(skel_paths)} official 6.2.0 walking pedestrians "
                 f"({skel_paths}), NavMesh={inav.get_navmesh() is not None}, "
                 f"'person' labels={tagged}.",
                 flush=True,
             )
         except Exception as exc:
-            print(f"[qublox-sim] Warning: failed to spawn 6.2.0 pedestrians: {exc}", flush=True)
+            print(f"[vkblox-sim] Warning: failed to spawn 6.2.0 pedestrians: {exc}", flush=True)
 
     # Explicitly disable unused RenderProduct nodes (2D LiDARs, non-front Hawk cameras,
     # Owl cameras, stereo CameraInfo) per NVIDIA benchmark_robots_nova_carter_ros2.py,
@@ -315,8 +315,8 @@ def main() -> int:
                 else:
                     en_attr.Set(False)
                     disabled_rps.append(p_str)
-    print(f"[qublox-sim] Active RenderProducts ({len(active_rps)}): {active_rps}", flush=True)
-    print(f"[qublox-sim] Disabled unused RenderProducts: {len(disabled_rps)}", flush=True)
+    print(f"[vkblox-sim] Active RenderProducts ({len(active_rps)}): {active_rps}", flush=True)
+    print(f"[vkblox-sim] Disabled unused RenderProducts: {len(disabled_rps)}", flush=True)
 
     for unused_graph in (
         f"{robot_root}/chassis_link/sensors/front_hawk/right/ROS_Camera_Right",
@@ -343,7 +343,7 @@ def main() -> int:
             if tick_attr and tick_attr.IsValid():
                 tick_attr.Set(args.camera_hz)
         print(
-            "[qublox-sim] front_hawk/left/camera_left: projection=pinhole, "
+            "[vkblox-sim] front_hawk/left/camera_left: projection=pinhole, "
             f"tickRate={args.camera_hz} Hz (full RTX quality).",
             flush=True,
         )
@@ -407,12 +407,12 @@ def main() -> int:
                         if dst_attr.is_valid():
                             og.Controller.connect(upstream, dst_attr)
         print(
-            f"[qublox-sim] Configured front_hawk/left ({args.width}x{args.height}) "
+            f"[vkblox-sim] Configured front_hawk/left ({args.width}x{args.height}) "
             "with RGB + CameraInfo + Depth + Semantics.",
             flush=True,
         )
     else:
-        print(f"[qublox-sim] Warning: OmniGraph not found at {cam_graph_path}", flush=True)
+        print(f"[vkblox-sim] Warning: OmniGraph not found at {cam_graph_path}", flush=True)
 
     # Decouple 60 Hz physics from rendering_dt (default 30 Hz => 2 physics substeps per render)
     # per NVIDIA Isaac Sim Performance Optimization Handbook to achieve RTF = 1.0
@@ -422,13 +422,13 @@ def main() -> int:
     sim_context = SimulationContext(physics_dt=physics_dt, rendering_dt=rendering_dt)
     sim_context.initialize_physics()
     print(
-        "[qublox-sim] SimulationContext configured: physics_dt=1/60s, "
+        "[vkblox-sim] SimulationContext configured: physics_dt=1/60s, "
         f"rendering_dt=1/{args.render_hz:.0f}s (target RTF=1.0).",
         flush=True,
     )
 
-    pid_file = "/tmp/qublox_sim.pid"
-    seq_file = "/tmp/qublox_sim_reset.seq"
+    pid_file = "/tmp/vkblox_sim.pid"
+    seq_file = "/tmp/vkblox_sim_reset.seq"
     reset_seq = 0
     reset_requested = False
 
@@ -444,7 +444,7 @@ def main() -> int:
 
     if not args.no_autoplay:
         sim_context.play()
-        print("[qublox-sim] Timeline playing. Press Ctrl+C or close window to exit.", flush=True)
+        print("[vkblox-sim] Timeline playing. Press Ctrl+C or close window to exit.", flush=True)
 
     try:
         next_wall = time.perf_counter()
@@ -452,7 +452,7 @@ def main() -> int:
             if reset_requested:
                 reset_requested = False
                 print(
-                    "[qublox-sim] SIGUSR1 received: resetting simulation (stop -> play)...",
+                    "[vkblox-sim] SIGUSR1 received: resetting simulation (stop -> play)...",
                     flush=True,
                 )
                 sim_context.stop()
@@ -465,7 +465,7 @@ def main() -> int:
                     f.write(f"{reset_seq}\n")
                 next_wall = time.perf_counter()
                 print(
-                    f"[qublox-sim] Simulation reset #{reset_seq} complete "
+                    f"[vkblox-sim] Simulation reset #{reset_seq} complete "
                     "(timeline playing from t=0).",
                     flush=True,
                 )

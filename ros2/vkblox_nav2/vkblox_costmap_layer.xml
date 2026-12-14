@@ -1,0 +1,7 @@
+<library path="vkblox_nav2">
+  <class name="vkblox::nav2::VkbloxCostmapLayer"
+         type="vkblox::nav2::VkbloxCostmapLayer"
+         base_class_type="nav2_costmap_2d::Layer">
+    <description>Nav2 costmap layer consuming 2D ESDF slices from vkblox_ros.</description>
+  </class>
+</library>

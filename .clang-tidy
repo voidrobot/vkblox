@@ -26,5 +26,5 @@ Checks: >-
   -readability-uppercase-literal-suffix,
   -readability-convert-member-functions-to-static
 WarningsAsErrors: ''
-HeaderFilterRegex: '.*/qublox/(qublox_core|ros2)/.*'
+HeaderFilterRegex: '.*/vkblox/(vkblox_core|ros2)/.*'
 FormatStyle: file

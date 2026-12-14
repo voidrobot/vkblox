@@ -1,0 +1,14 @@
+<library path="vkblox_rviz_plugin">
+  <class name="vkblox_rviz_plugin/VkbloxMesh"
+         type="vkblox::rviz::VkbloxMeshDisplay"
+         base_class_type="rviz_common::Display">
+    <description>Displays vkblox_msgs/Mesh 3D triangle meshes in RViz2.</description>
+    <message_type>vkblox_msgs/msg/Mesh</message_type>
+  </class>
+  <class name="vkblox_rviz_plugin/VkbloxVoxelBlockLayer"
+         type="vkblox::rviz::VkbloxVoxelBlockLayerDisplay"
+         base_class_type="rviz_common::Display">
+    <description>Displays vkblox_msgs/VoxelBlockLayer 3D voxel cubes in RViz2.</description>
+    <message_type>vkblox_msgs/msg/VoxelBlockLayer</message_type>
+  </class>
+</library>

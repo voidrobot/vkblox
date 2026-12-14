@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Unified Docker + target-board runner for Isaac Sim 6.2.0 nvblox baseline vs qublox A/B demos.
+# Unified Docker + target-board runner for Isaac Sim 6.2.0 nvblox baseline vs vkblox A/B demos.
 #
 # Persistent-container fast-iteration workflow:
 #   1) ./docker/demo.sh up [--no-people] [--headless]   # Start persistent isaac-sim + isaac-ros containers
 #   2) ./docker/demo.sh baseline [--reset] [--rebuild]  # Run nvblox baseline inside persistent isaac-ros
 #   3) ./docker/demo.sh stop-ros                        # Stop ROS launch only (keep both containers alive)
 #   4) ./docker/demo.sh reset-sim                       # Reset robot, humans & /clock to t=0 without restarting Sim
-#   5) ./docker/demo.sh qublox --target ventuno-q [--reset] [--rebuild]
+#   5) ./docker/demo.sh vkblox --target ventuno-q [--reset] [--rebuild]
 #   6) ./docker/demo.sh shell [isaac-ros|dev|isaac-sim] # Open interactive bash in a running container
 #   7) ./docker/demo.sh down                            # Stop and remove all demo containers
 
@@ -27,7 +27,7 @@ allow_x11() {
 
 usage() {
   cat <<'EOF'
-qublox Isaac Sim 6.2.0 Baseline vs qublox Demo Runner
+vkblox Isaac Sim 6.2.0 Baseline vs vkblox Demo Runner
 
 Persistent Workflow (recommended — avoids restarting Isaac Sim between runs):
   up [--no-people] [--headless]
@@ -39,20 +39,20 @@ Persistent Workflow (recommended — avoids restarting Isaac Sim between runs):
       via SIGUSR1 (stop -> play) without restarting the Isaac Sim container.
 
   stop-ros [--target <ssh-host>]
-      Stop running ROS 2 launch / RViz2 / Nav2 / nvblox / qublox processes inside the
+      Stop running ROS 2 launch / RViz2 / Nav2 / nvblox / vkblox processes inside the
       persistent ROS container (and optionally on the target board) without stopping containers.
 
   baseline [--reset] [--rebuild] [key:=value ...]
       Run upstream NVIDIA Isaac ROS nvblox baseline (people_segmentation + Nav2 + RViz2)
       inside the persistent isaac-ros container (starts it automatically if not running).
       --reset   : run stop-ros + reset-sim before launching.
-      --rebuild : force colcon rebuild of qublox_examples (skipped if already built).
+      --rebuild : force colcon rebuild of vkblox_examples (skipped if already built).
 
-  qublox (--target <ssh-host> | --local) [--remote-root <path>] [--no-mask] [--reset] [--rebuild]
-      Run qublox (target board or host-local) + Nav2 + semantic mask + RViz2 inside the
+  vkblox (--target <ssh-host> | --local) [--remote-root <path>] [--no-mask] [--reset] [--rebuild]
+      Run vkblox (target board or host-local) + Nav2 + semantic mask + RViz2 inside the
       persistent ROS container (starts it automatically if not running).
       --reset   : run stop-ros + reset-sim before launching.
-      --rebuild : force colcon rebuild of qublox workspace (skipped if already built).
+      --rebuild : force colcon rebuild of vkblox workspace (skipped if already built).
 
   shell [isaac-ros|dev|isaac-sim]
       Open an interactive bash shell inside a running persistent container (default: isaac-ros).
@@ -67,8 +67,8 @@ EOF
 }
 
 ensure_caches() {
-  local sim_cache="${QUBLOX_SIM_CACHE_DIR:-${HOME}/.cache/qublox-isaac-sim}"
-  local nv_cache="${QUBLOX_NV_CACHE_DIR:-${HOME}/.cache/qublox-nv-compute}"
+  local sim_cache="${VKBLOX_SIM_CACHE_DIR:-${HOME}/.cache/vkblox-isaac-sim}"
+  local nv_cache="${VKBLOX_NV_CACHE_DIR:-${HOME}/.cache/vkblox-nv-compute}"
   mkdir -p "${sim_cache}/cache" "${sim_cache}/kit" "${sim_cache}/computecache" "${nv_cache}"
   # Isaac Sim runs as non-root UID 1234 inside the container; allow write access to cache dirs.
   chmod a+rwX "${sim_cache}" "${sim_cache}/cache" "${sim_cache}/kit" "${sim_cache}/computecache" 2>/dev/null || true
@@ -88,7 +88,7 @@ ensure_ros_container() {
   local cid
   cid="$(get_service_cid "${service}")"
   if [[ -z "${cid}" ]]; then
-    echo "[demo] Starting persistent ROS container '${service}' (DDS=${QUBLOX_DDS_PROFILE:-fastdds_udp.xml})..."
+    echo "[demo] Starting persistent ROS container '${service}' (DDS=${VKBLOX_DDS_PROFILE:-fastdds_udp.xml})..."
     docker compose -f "${COMPOSE_FILE}" "${profile_args[@]}" up -d "${service}" >/dev/null
     cid="$(get_service_cid "${service}")"
   fi
@@ -101,7 +101,7 @@ stop_ros_on_target() {
     return 0
   fi
   ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
-    "pkill -f '[q]ublox_node|[i]saac_sim_qublox_target.launch.py|[f]ront_cam_rgb_to_optical_tf' 2>/dev/null || true" \
+    "pkill -f '[v]kblox_node|[i]saac_sim_vkblox_target.launch.py|[f]ront_cam_rgb_to_optical_tf' 2>/dev/null || true" \
     </dev/null >/dev/null 2>&1 || true
 }
 
@@ -114,7 +114,7 @@ stop_ros_in_container() {
   fi
   # Bracketed first characters prevent pkill -f from matching its own parent bash -c command line.
   docker exec "${cid}" bash -c '
-    PAT="[r]os2 launch|[r]viz2|[c]omponent_container|[n]vblox_node|[q]ublox_node|[b]t_navigator|[c]ontroller_server|[p]lanner_server|[b]ehavior_server|[s]moother_server|[w]aypoint_follower|[v]elocity_smoother|[c]ollision_monitor|[d]ocking_server|[l]ifecycle_manager|[s]tatic_transform_publisher|[s]emantic_label_conversion"
+    PAT="[r]os2 launch|[r]viz2|[c]omponent_container|[n]vblox_node|[v]kblox_node|[b]t_navigator|[c]ontroller_server|[p]lanner_server|[b]ehavior_server|[s]moother_server|[w]aypoint_follower|[v]elocity_smoother|[c]ollision_monitor|[d]ocking_server|[l]ifecycle_manager|[s]tatic_transform_publisher|[s]emantic_label_conversion"
     pkill -INT -f "${PAT}" 2>/dev/null || true
     sleep 1
     pkill -TERM -f "${PAT}" 2>/dev/null || true
@@ -130,12 +130,12 @@ cmd_up() {
 
   local ros_service="isaac-ros"
   local ros_profile=(--profile isaac-ros)
-  if ! docker image inspect qublox-isaac-ros:jazzy >/dev/null 2>&1; then
+  if ! docker image inspect vkblox-isaac-ros:jazzy >/dev/null 2>&1; then
     ros_service="dev"
     ros_profile=()
   fi
 
-  echo "[demo] Starting persistent containers: isaac-sim + ${ros_service} (DISPLAY=${DISPLAY}, DDS=${QUBLOX_DDS_PROFILE:-fastdds_udp.xml})..."
+  echo "[demo] Starting persistent containers: isaac-sim + ${ros_service} (DISPLAY=${DISPLAY}, DDS=${VKBLOX_DDS_PROFILE:-fastdds_udp.xml})..."
   docker compose -f "${COMPOSE_FILE}" "${ros_profile[@]}" up -d "${ros_service}"
 
   local sim_cid
@@ -152,7 +152,7 @@ cmd_up() {
       args_json+="${args_json:+, }\"${a}\""
     done
     local tmp_override
-    tmp_override="$(mktemp /tmp/qublox_sim_override.XXXXXX.yaml)"
+    tmp_override="$(mktemp /tmp/vkblox_sim_override.XXXXXX.yaml)"
     printf 'services:\n  isaac-sim:\n    command: [%s]\n' "${args_json}" > "${tmp_override}"
     docker compose -f "${COMPOSE_FILE}" -f "${tmp_override}" --profile sim up -d isaac-sim
     rm -f "${tmp_override}"
@@ -175,21 +175,21 @@ cmd_reset_sim() {
   fi
 
   local pid
-  pid="$(docker exec "${sim_cid}" cat /tmp/qublox_sim.pid 2>/dev/null | tr -d '[:space:]' || true)"
+  pid="$(docker exec "${sim_cid}" cat /tmp/vkblox_sim.pid 2>/dev/null | tr -d '[:space:]' || true)"
   if [[ -z "${pid}" ]]; then
-    echo "Error: Isaac Sim scene is still loading (/tmp/qublox_sim.pid not ready yet)." >&2
+    echo "Error: Isaac Sim scene is still loading (/tmp/vkblox_sim.pid not ready yet)." >&2
     exit 1
   fi
 
   local prev_seq
-  prev_seq="$(docker exec "${sim_cid}" cat /tmp/qublox_sim_reset.seq 2>/dev/null | tr -d '[:space:]' || echo 0)"
+  prev_seq="$(docker exec "${sim_cid}" cat /tmp/vkblox_sim_reset.seq 2>/dev/null | tr -d '[:space:]' || echo 0)"
   echo "[demo] Sending SIGUSR1 to Isaac Sim (pid=${pid}, seq=${prev_seq}) for stop -> play reset..."
   docker exec "${sim_cid}" kill -USR1 "${pid}"
 
   local deadline=$((SECONDS + 15))
   while (( SECONDS < deadline )); do
     local cur_seq
-    cur_seq="$(docker exec "${sim_cid}" cat /tmp/qublox_sim_reset.seq 2>/dev/null | tr -d '[:space:]' || echo "${prev_seq}")"
+    cur_seq="$(docker exec "${sim_cid}" cat /tmp/vkblox_sim_reset.seq 2>/dev/null | tr -d '[:space:]' || echo "${prev_seq}")"
     if [[ "${cur_seq}" != "${prev_seq}" ]]; then
       echo "[demo] Isaac Sim reset #${cur_seq} complete (robot, humans, and /clock restored to t=0)."
       return 0
@@ -202,7 +202,7 @@ cmd_reset_sim() {
 }
 
 cmd_stop_ros() {
-  local target_host="${QUBLOX_TARGET_HOST:-}"
+  local target_host="${VKBLOX_TARGET_HOST:-}"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --target)
@@ -221,7 +221,7 @@ cmd_stop_ros() {
   stop_ros_in_container dev
 
   if [[ -n "${target_host}" ]]; then
-    echo "[demo] Stopping remote qublox_node on '${target_host}'..."
+    echo "[demo] Stopping remote vkblox_node on '${target_host}'..."
     stop_ros_on_target "${target_host}"
   fi
   echo "[demo] ROS 2 processes stopped."
@@ -286,20 +286,20 @@ cmd_baseline() {
     shift
     source /opt/ros/jazzy/setup.bash
     if [[ "${do_rebuild}" == "True" || ! -f /tmp/install_baseline/setup.bash ]]; then
-      echo "[demo] Building qublox_examples for baseline..."
+      echo "[demo] Building vkblox_examples for baseline..."
       colcon --log-base /tmp/log_baseline build \
-        --base-paths /workspace/qublox/ros2/qublox_examples \
+        --base-paths /workspace/vkblox/ros2/vkblox_examples \
         --build-base /tmp/build_baseline --install-base /tmp/install_baseline \
         --cmake-args -DCMAKE_BUILD_TYPE=Release >/dev/null
     fi
     source /tmp/install_baseline/setup.bash
-    exec ros2 launch qublox_examples isaac_sim_nvblox_baseline.launch.py "$@"
+    exec ros2 launch vkblox_examples isaac_sim_nvblox_baseline.launch.py "$@"
   ' _ "${do_rebuild}" "${extra_args[@]}"
 }
 
-cmd_qublox() {
-  local target_host="${QUBLOX_TARGET_HOST:-}"
-  local remote_root="${QUBLOX_REMOTE_ROOT:-/home/arduino/workspace/qublox}"
+cmd_vkblox() {
+  local target_host="${VKBLOX_TARGET_HOST:-}"
+  local remote_root="${VKBLOX_REMOTE_ROOT:-/home/arduino/workspace/vkblox}"
   local run_local="False"
   local enable_mask="True"
   local do_reset="False"
@@ -338,7 +338,7 @@ cmd_qublox() {
         exit 0
         ;;
       *)
-        echo "Unknown option for qublox: $1" >&2
+        echo "Unknown option for vkblox: $1" >&2
         usage >&2
         exit 2
         ;;
@@ -346,7 +346,7 @@ cmd_qublox() {
   done
 
   if [[ "${run_local}" == "False" && -z "${target_host}" ]]; then
-    echo "Error: specify either --target <ssh-host> (or QUBLOX_TARGET_HOST) or --local." >&2
+    echo "Error: specify either --target <ssh-host> (or VKBLOX_TARGET_HOST) or --local." >&2
     exit 2
   fi
 
@@ -354,7 +354,7 @@ cmd_qublox() {
   ensure_caches
 
   local service="dev"
-  if [[ "${enable_mask}" == "True" ]] && docker image inspect qublox-isaac-ros:jazzy >/dev/null 2>&1; then
+  if [[ "${enable_mask}" == "True" ]] && docker image inspect vkblox-isaac-ros:jazzy >/dev/null 2>&1; then
     service="isaac-ros"
   fi
 
@@ -369,37 +369,37 @@ cmd_qublox() {
     cmd_reset_sim
   fi
 
-  # Script-level state so the EXIT trap remains valid after cmd_qublox returns under set -u.
-  _QUBLOX_CLEANUP_DONE="0"
-  _QUBLOX_CLEANUP_SERVICE="${service}"
-  _QUBLOX_CLEANUP_REMOTE_PID=""
-  _QUBLOX_CLEANUP_TARGET_HOST="${target_host}"
-  cleanup_qublox() {
-    if [[ "${_QUBLOX_CLEANUP_DONE:-0}" == "1" ]]; then
+  # Script-level state so the EXIT trap remains valid after cmd_vkblox returns under set -u.
+  _VKBLOX_CLEANUP_DONE="0"
+  _VKBLOX_CLEANUP_SERVICE="${service}"
+  _VKBLOX_CLEANUP_REMOTE_PID=""
+  _VKBLOX_CLEANUP_TARGET_HOST="${target_host}"
+  cleanup_vkblox() {
+    if [[ "${_VKBLOX_CLEANUP_DONE:-0}" == "1" ]]; then
       return 0
     fi
-    _QUBLOX_CLEANUP_DONE="1"
-    if [[ -n "${_QUBLOX_CLEANUP_SERVICE:-}" ]]; then
-      stop_ros_in_container "${_QUBLOX_CLEANUP_SERVICE}"
+    _VKBLOX_CLEANUP_DONE="1"
+    if [[ -n "${_VKBLOX_CLEANUP_SERVICE:-}" ]]; then
+      stop_ros_in_container "${_VKBLOX_CLEANUP_SERVICE}"
     fi
-    if [[ -n "${_QUBLOX_CLEANUP_REMOTE_PID:-}" ]]; then
-      kill "${_QUBLOX_CLEANUP_REMOTE_PID}" 2>/dev/null || true
+    if [[ -n "${_VKBLOX_CLEANUP_REMOTE_PID:-}" ]]; then
+      kill "${_VKBLOX_CLEANUP_REMOTE_PID}" 2>/dev/null || true
     fi
-    if [[ -n "${_QUBLOX_CLEANUP_TARGET_HOST:-}" ]]; then
-      stop_ros_on_target "${_QUBLOX_CLEANUP_TARGET_HOST}"
+    if [[ -n "${_VKBLOX_CLEANUP_TARGET_HOST:-}" ]]; then
+      stop_ros_on_target "${_VKBLOX_CLEANUP_TARGET_HOST}"
     fi
   }
-  trap cleanup_qublox EXIT INT TERM
+  trap cleanup_vkblox EXIT INT TERM
 
   if [[ -n "${target_host}" ]]; then
-    local dds_profile="${QUBLOX_DDS_PROFILE:-fastdds_udp.xml}"
-    echo "[demo] Starting qublox_node on target '${target_host}' (${remote_root}, DDS=${dds_profile})..."
+    local dds_profile="${VKBLOX_DDS_PROFILE:-fastdds_udp.xml}"
+    echo "[demo] Starting vkblox_node on target '${target_host}' (${remote_root}, DDS=${dds_profile})..."
     ssh -T -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
       "source /opt/ros/jazzy/setup.bash && \
        source ${remote_root}/install_ros2/setup.bash && \
-       export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/qublox_examples/share/qublox_examples/config/${dds_profile} && \
-       ros2 launch qublox_examples isaac_sim_qublox_target.launch.py" </dev/null &
-    _QUBLOX_CLEANUP_REMOTE_PID=$!
+       export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/vkblox_examples/share/vkblox_examples/config/${dds_profile} && \
+       ros2 launch vkblox_examples isaac_sim_vkblox_target.launch.py" </dev/null &
+    _VKBLOX_CLEANUP_REMOTE_PID=$!
     sleep 2
   fi
 
@@ -415,16 +415,16 @@ cmd_qublox() {
     enable_mask="$2"
     do_rebuild="$3"
     source /opt/ros/jazzy/setup.bash
-    if [[ "${do_rebuild}" == "True" || ! -f /tmp/install_qublox/setup.bash ]]; then
-      echo "[demo] Building qublox workspace..."
-      colcon --log-base /tmp/log_qublox build \
-        --base-paths /workspace/qublox \
-        --build-base /tmp/build_qublox --install-base /tmp/install_qublox \
+    if [[ "${do_rebuild}" == "True" || ! -f /tmp/install_vkblox/setup.bash ]]; then
+      echo "[demo] Building vkblox workspace..."
+      colcon --log-base /tmp/log_vkblox build \
+        --base-paths /workspace/vkblox \
+        --build-base /tmp/build_vkblox --install-base /tmp/install_vkblox \
         --cmake-args -DCMAKE_BUILD_TYPE=Release
     fi
-    source /tmp/install_qublox/setup.bash
-    exec ros2 launch qublox_examples isaac_sim_qublox_host.launch.py \
-      run_local_qublox:="${run_local}" \
+    source /tmp/install_vkblox/setup.bash
+    exec ros2 launch vkblox_examples isaac_sim_vkblox_host.launch.py \
+      run_local_vkblox:="${run_local}" \
       enable_semantic_mask:="${enable_mask}"
   ' _ "${run_local}" "${enable_mask}" "${do_rebuild}"
 }
@@ -465,9 +465,9 @@ case "${1:-help}" in
     shift
     cmd_baseline "$@"
     ;;
-  qublox)
+  vkblox)
     shift
-    cmd_qublox "$@"
+    cmd_vkblox "$@"
     ;;
   shell)
     shift

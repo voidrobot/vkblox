@@ -1,4 +1,4 @@
-qublox
+vkblox
 Copyright 2026 void (voidrobot)
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
@@ -12,21 +12,21 @@ Third-Party & Upstream Attributions
    https://github.com/nvidia-isaac/nvblox
    https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_nvblox
 
-   qublox is a Vulkan Compute (SPIR-V) and C++20 re-implementation inspired by
+   vkblox is a Vulkan Compute (SPIR-V) and C++20 re-implementation inspired by
    the 3D TSDF/ESDF/Mesh reconstruction architecture and ROS 2 interfaces of
    NVIDIA nvblox and isaac_ros_nvblox.
    Modifications and adaptations include:
    - Replacement of CUDA / Thrust / stdgpu / NVIDIA NPP backends with standard
      C++20 and Vulkan 1.2+ Compute shaders targeting embedded GPUs (e.g.
      Qualcomm Adreno).
-   - Adaptation of ROS 2 message schemas (qublox_msgs), Nav2 costmap layer
-     parameters, and example Nav2/RViz2 configuration files (qublox_examples).
+   - Adaptation of ROS 2 message schemas (vkblox_msgs), Nav2 costmap layer
+     parameters, and example Nav2/RViz2 configuration files (vkblox_examples).
    - Derivation of the Marching Cubes lookup tables in
-     qublox_core/include/qublox/mesh/marching_cubes_table.hpp.
+     vkblox_core/include/vkblox/mesh/marching_cubes_table.hpp.
 
 2. ETH Zurich ASL voxblox (BSD 3-Clause License)
    Portions of the Marching Cubes lookup table lineage in
-   qublox_core/include/qublox/mesh/marching_cubes_table.hpp trace back to
+   vkblox_core/include/vkblox/mesh/marching_cubes_table.hpp trace back to
    voxblox via NVIDIA nvblox.
 
    Copyright (c) 2016, ETHZ ASL
@@ -80,6 +80,6 @@ Third-Party & Upstream Attributions
 ==============================================================================
 Trademark Disclaimer
 ==============================================================================
-qublox is an independent community open-source project and is not affiliated
+vkblox is an independent community open-source project and is not affiliated
 with, endorsed by, or sponsored by NVIDIA Corporation, Qualcomm Technologies,
 Inc., or Arduino SA.
