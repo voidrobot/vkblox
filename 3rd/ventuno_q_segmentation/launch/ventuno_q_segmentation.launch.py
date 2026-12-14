@@ -17,6 +17,7 @@ def generate_launch_description() -> LaunchDescription:
     backend_option = LaunchConfiguration("backend_option")
     launch_qrb_inference = LaunchConfiguration("launch_qrb_inference")
     input_image_topic = LaunchConfiguration("input_image_topic")
+    relay_image_topic = LaunchConfiguration("relay_image_topic")
     output_mask_topic = LaunchConfiguration("output_mask_topic")
     qos_profile = LaunchConfiguration("qos_profile")
     use_sim_time = LaunchConfiguration("use_sim_time")
@@ -51,6 +52,7 @@ def generate_launch_description() -> LaunchDescription:
             "backend": backend,
             "model_path": model_path,
             "input_image_topic": input_image_topic,
+            "relay_image_topic": relay_image_topic,
             "output_mask_topic": output_mask_topic,
             "qos_profile": qos_profile,
             "target_classes": ["person"],
@@ -86,6 +88,11 @@ def generate_launch_description() -> LaunchDescription:
             "input_image_topic",
             default_value="/front_stereo_camera/left/image_raw",
             description="Input RGB camera topic (matches vkblox Isaac Sim demo by default).",
+        ),
+        DeclareLaunchArgument(
+            "relay_image_topic",
+            default_value="",
+            description="Optional local RGB relay topic to avoid duplicate LAN subscriptions.",
         ),
         DeclareLaunchArgument(
             "output_mask_topic",

@@ -105,6 +105,7 @@ class VentunoQSegmentationNode(Node):
 
         self.declare_parameter("backend", "qrb_ros")
         self.declare_parameter("input_image_topic", "/front_stereo_camera/left/image_raw")
+        self.declare_parameter("relay_image_topic", "")
         self.declare_parameter("output_mask_topic", "/npu_segmentation/mask")
         self.declare_parameter("debug_overlay_topic", "~/debug_overlay")
         self.declare_parameter("qos_profile", "DEFAULT")
@@ -123,6 +124,7 @@ class VentunoQSegmentationNode(Node):
 
         self._backend = str(self.get_parameter("backend").value).strip().lower()
         input_topic = str(self.get_parameter("input_image_topic").value)
+        relay_topic = str(self.get_parameter("relay_image_topic").value)
         output_topic = str(self.get_parameter("output_mask_topic").value)
         overlay_topic = str(self.get_parameter("debug_overlay_topic").value)
         qos_name = str(self.get_parameter("qos_profile").value).strip().upper()
@@ -150,6 +152,9 @@ class VentunoQSegmentationNode(Node):
         )
 
         self._mask_pub = self.create_publisher(Image, output_topic, io_qos)
+        self._relay_pub = (
+            self.create_publisher(Image, relay_topic, io_qos) if relay_topic else None
+        )
         self._overlay_pub = (
             self.create_publisher(Image, overlay_topic, io_qos) if overlay_topic else None
         )
@@ -225,6 +230,9 @@ class VentunoQSegmentationNode(Node):
             self._overlay_pub.publish(rgb_to_image_msg(render_mask_overlay(rgb, mask), header))
 
     def _on_image(self, msg: Image) -> None:
+        if self._relay_pub is not None and self._relay_pub.get_subscription_count() > 0:
+            self._relay_pub.publish(msg)
+
         try:
             rgb = image_msg_to_rgb(msg)
         except ValueError as exc:

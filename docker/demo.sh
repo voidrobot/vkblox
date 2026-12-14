@@ -531,7 +531,7 @@ cmd_full_stack() {
   fi
 
   local ssh_flags=(-T -o BatchMode=yes -o ConnectTimeout=5)
-  local display_setup="export DISPLAY=\${DISPLAY:-:0} && if [[ -z \"\${XAUTHORITY:-}\" ]]; then export XAUTHORITY=\$(ls /run/user/\$(id -u)/.mutter-Xwaylandauth.* \"\${HOME}/.Xauthority\" 2>/dev/null | head -n1); fi"
+  local display_setup='export XDG_RUNTIME_DIR="/run/user/$(id -u)" && export DISPLAY="${DISPLAY:-:0}" && export XAUTHORITY="$(find /run/user/$(id -u) -maxdepth 1 -name .mutter-Xwaylandauth.\* 2>/dev/null | head -n1)"'
   if [[ "${x11_forward}" == "True" ]]; then
     allow_x11
     ssh_flags=(-Y -T -o BatchMode=yes -o ConnectTimeout=5)

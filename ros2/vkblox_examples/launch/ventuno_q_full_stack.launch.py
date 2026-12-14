@@ -55,7 +55,10 @@ def generate_launch_description() -> LaunchDescription:
 
     base_rviz_config = os.path.join(vkblox_examples_dir, "rviz", "isaac_sim_warehouse.rviz")
     nav_params_path = helper_mod.build_nav2_params_file(base_nav_params, "vkblox")
-    rviz_config_path = helper_mod.build_rviz_config_file(base_rviz_config, "vkblox")
+    local_rgb_topic = "/ventuno_q/camera/image_raw"
+    rviz_config_path = helper_mod.build_rviz_config_file(
+        base_rviz_config, "vkblox", rgb_image_topic=local_rgb_topic
+    )
 
     actions = [
         DeclareLaunchArgument("global_frame", default_value="odom"),
@@ -148,7 +151,7 @@ def generate_launch_description() -> LaunchDescription:
             remappings=[
                 ("camera_0/depth/image", "/front_stereo_camera/depth/ground_truth"),
                 ("camera_0/depth/camera_info", "/front_stereo_camera/left/camera_info"),
-                ("camera_0/color/image", input_image_topic),
+                ("camera_0/color/image", local_rgb_topic),
                 ("camera_0/mask/image", mask_topic),
             ],
         ),
@@ -258,6 +261,7 @@ def generate_launch_description() -> LaunchDescription:
                     "backend_option": seg_backend_option,
                     "launch_qrb_inference": launch_qrb_inference,
                     "input_image_topic": input_image_topic,
+                    "relay_image_topic": local_rgb_topic,
                     "output_mask_topic": mask_topic,
                     "qos_profile": "DEFAULT",
                     "use_sim_time": use_sim_time,

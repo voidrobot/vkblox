@@ -64,22 +64,28 @@ _RVIZ_VKBLOX_REPLACEMENTS = (
 )
 
 
-def _rewrite_rviz_node(node: Any) -> Any:
+def _rewrite_rviz_node(node: Any, extra_replacements: tuple[tuple[str, str], ...] = ()) -> Any:
     if isinstance(node, dict):
-        return {k: _rewrite_rviz_node(v) for k, v in node.items()}
+        return {k: _rewrite_rviz_node(v, extra_replacements) for k, v in node.items()}
     if isinstance(node, list):
-        return [_rewrite_rviz_node(item) for item in node]
+        return [_rewrite_rviz_node(item, extra_replacements) for item in node]
     if isinstance(node, str):
         if node == "Nvblox":
             return "Vkblox"
         out = node
         for src, dst in _RVIZ_VKBLOX_REPLACEMENTS:
             out = out.replace(src, dst)
+        for src, dst in extra_replacements:
+            out = out.replace(src, dst)
         return out
     return node
 
 
-def build_rviz_config_file(base_rviz_path: str, backend: str) -> str:
+def build_rviz_config_file(
+    base_rviz_path: str,
+    backend: str,
+    rgb_image_topic: str | None = None,
+) -> str:
     """Generate a backend-specific RViz2 YAML from the single isaac_sim_warehouse.rviz."""
     if backend not in ("nvblox", "vkblox"):
         raise ValueError(f"Unsupported RViz backend: {backend!r}")
@@ -90,8 +96,14 @@ def build_rviz_config_file(base_rviz_path: str, backend: str) -> str:
     with open(base_rviz_path, "r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
-    rewritten = _rewrite_rviz_node(data)
-    out_path = os.path.join(tempfile.gettempdir(), f"vkblox_isaac_sim_{backend}.rviz")
+    extra = (
+        (("/front_stereo_camera/left/image_raw", rgb_image_topic),)
+        if rgb_image_topic
+        else ()
+    )
+    rewritten = _rewrite_rviz_node(data, extra)
+    suffix = f"{backend}_onboard" if rgb_image_topic else backend
+    out_path = os.path.join(tempfile.gettempdir(), f"vkblox_isaac_sim_{suffix}.rviz")
     with open(out_path, "w", encoding="utf-8") as f:
         yaml.safe_dump(rewritten, f, sort_keys=False)
     return out_path
