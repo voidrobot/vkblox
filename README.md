@@ -5,71 +5,30 @@
 [![Vulkan](https://img.shields.io/badge/Vulkan-1.2%2B_Compute-red.svg)](vkblox_core/shaders)
 [![ROS 2](https://img.shields.io/badge/ROS_2-Jazzy-22314E.svg)](ros2)
 
-Real-time 3D TSDF/ESDF volumetric reconstruction and ROS 2 navigation stack built on **Vulkan 1.2+ Compute**, targeting non-CUDA edge hardware such as **Arduino VENTUNO Q** (Qualcomm Dragonwing QCS8275 / Adreno A623).
+A **Vulkan 1.2+ Compute** port of NVIDIA `nvblox` for real-time 3D TSDF/ESDF volumetric mapping and ROS 2 autonomous navigation on non-CUDA hardware.
 
 > [!NOTE]
-> `vkblox` is an independent open-source reimplementation of the NVIDIA `nvblox` robotics 3D mapping architecture using standard C++20 and Vulkan Compute. It is not an official project of NVIDIA, Qualcomm, or Arduino.
+> `vkblox` is an independent open-source reimplementation of `nvblox` in standard C++20 and Vulkan Compute. It is not an official project of NVIDIA, Qualcomm, or Arduino.
 
 ---
 
 ## Overview
 
-NVIDIA [nvblox](https://github.com/nvidia-isaac/nvblox) and [Isaac ROS Nvblox](https://developer.nvidia.com/blog/build-high-performance-robotic-applications-with-nvidia-isaac-ros-developer-preview-3/) provide GPU-accelerated 3D TSDF/ESDF reconstruction, dynamic obstacle separation, and 2D costmap slicing for autonomous navigation. Because upstream `nvblox` depends directly on CUDA, `stdgpu`, `Thrust`, and NVIDIA NPP, it cannot run on non-NVIDIA SoCs.
+NVIDIA `nvblox` is a GPU-accelerated 3D reconstruction and costmap generation library widely used in autonomous robot navigation, but its CUDA dependency restricts it to NVIDIA GPUs. `vkblox` ports the volumetric mapping core and ROS 2 / Nav2 / RViz2 integration to **Vulkan Compute**, enabling deployment on non-CUDA edge platforms such as the **Arduino VENTUNO Q** (Qualcomm Dragonwing QCS8275 / Adreno A623).
 
-`vkblox` reimplements the core volumetric mapping data structures and GPU compute kernels in **C++20 and Vulkan Compute (SPIR-V)**, paired with ROS 2 Jazzy, Nav2, and RViz2 integration packages:
+For background on the underlying 3D reconstruction, dynamic obstacle handling, and navigation concepts, refer to the official NVIDIA resources:
 
-- **Pure C++20 / Vulkan Core (`vkblox_core/`)**: Sparse `8×8×8` `VoxelBlock` hash map, dynamically growing `VK_KHR_buffer_device_address` chunked slab pool, TSDF/Color/Occupancy integration, parallel 3D/2D ESDF, and incremental Marching Cubes mesh extraction. No dependency on ROS 2 or NPU inference runtimes.
-- **ROS 2 / Nav2 / RViz2 Stack (`ros2/`)**: `vkblox_node`, `vkblox_msgs`, `vkblox_ros_common`, `vkblox_nav2` (`VkbloxCostmapLayer`), `vkblox_rviz_plugin` (`VkbloxMesh`, `VkbloxVoxelBlockLayer`), and Isaac Sim 6.2.0 A/B comparison launches.
-- **Bring Your Own Weights (BYOW)**: Accepts external 2D segmentation masks (`mono8`) from any host or NPU inference node (for example, Qualcomm Hexagon NPU) without bundling DNN weights or inference frameworks.
+- [NVIDIA Isaac ROS Nvblox Documentation](https://nvidia-isaac-ros.github.io/repositories_and_packages/isaac_ros_nvblox/index.html)
+- [NVIDIA nvblox Repository](https://github.com/nvidia-isaac/nvblox)
+- [Build High-Performance Robotic Applications with NVIDIA Isaac ROS](https://developer.nvidia.com/blog/build-high-performance-robotic-applications-with-nvidia-isaac-ros-developer-preview-3/)
 
 ---
 
 ## Demo
 
-<!-- Replace the placeholder links below with your recorded YouTube video and GIF captures in docs/media/ -->
+<!-- Replace the placeholders below with recorded YouTube video and GIF captures in docs/media/ -->
 
-| Target Hardware-in-the-Loop (`vkblox` on Adreno A623) | Side-by-Side Comparison (`nvblox` RTX vs `vkblox` VENTUNO Q) |
-| :---: | :---: |
-| *Add demo GIF (`docs/media/vkblox_warehouse_demo.gif`)* | *Add A/B comparison GIF (`docs/media/nvblox_vs_vkblox_ab.gif`)* |
-
-- **YouTube Demo**: *Link TBD* — Full warehouse navigation run with Isaac Sim 6.2.0 (Host PC) + `vkblox_node` (Arduino VENTUNO Q) + Nav2 + dynamic pedestrian avoidance.
-
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-  Sensor["Sensor Streams\nDepth · Color · 3D LiDAR · TF"] --> Core["vkblox_core (C++20 · Vulkan 1.2+)\nDynamic BDA Slab Pool · GPU Hash Map\nTSDF · Color · Dynamic Occ · ESDF · Mesh"]
-  NPU["External Segmentation Node\n(Hexagon NPU / QNN / ONNX)"] -->|"2D Mask (BYOW)"| Core
-  Core -->|"2D ESDF Slice"| Nav2["vkblox_nav2\nNav2 Costmap Layer"]
-  Core -->|"3D Mesh · Voxel Layer · Overlay"| RViz["vkblox_rviz_plugin\nRViz2 Visualization"]
-```
-
-### CUDA-to-Vulkan Mapping
-
-| Upstream `nvblox` (CUDA) | `vkblox` (Vulkan 1.2+ Compute) |
-| :--- | :--- |
-| CUDA Runtime / `.cu` kernels | Vulkan Compute pipelines, SPIR-V shaders, timeline semaphores |
-| `stdgpu` hash map + raw block pointers | Open-addressing GPU hash table (`atomicCompSwap`) + BDA chunked slab pool |
-| `Thrust` scan / compact | Vulkan parallel prefix-sum and stream compaction shaders |
-| NVIDIA NPP image ops | Lightweight Vulkan 2D compute shaders (depth preprocessing, mask morphology) |
-| CUDA Unified Memory | Vulkan UMA heap (`DEVICE_LOCAL \| HOST_VISIBLE`) + optional `dma_buf` import |
-
----
-
-## Measured Performance (Arduino VENTUNO Q)
-
-Measured on **Arduino VENTUNO Q** (`Qualcomm Dragonwing QCS8275`, `Adreno A623`, 16 GB LPDDR5, Ubuntu 24.04) with `640×480` depth/color input, `5 cm` voxel size, and `1,988` active blocks:
-
-| Pipeline Stage | Cadence | Wall Time | GPU Time |
-| :--- | :---: | :---: | :---: |
-| TSDF Depth integration | Every frame | `3.59 ms` | `0.98 ms` |
-| Color integration | Every frame | `1.68 ms` | `0.46 ms` |
-| 2D ESDF slice (static + dynamic) | Every 3 frames | `4.43 ms` | `2.27 ms` |
-| Incremental Marching Cubes mesh | Every 10 frames | `14.64 ms` | `5.19 ms` |
-| **Combined effective throughput** | — | **`15.38 ms` (`65.02 FPS`)** | — |
-| **60 s continuous soak (`3,342` frames)** | Full mesh | `55.69 FPS`, `VmRSS 175.49 MiB` (`±0.00 MiB`), GPU `36.2 °C` | — |
+- **YouTube Demo**: *Link TBD* — Full onboard autonomous navigation on Arduino VENTUNO Q (`vkblox` + Hexagon NPU segmentation + Nav2 + RViz2) with Isaac Sim 6.2.0.
 
 ---
 
@@ -77,23 +36,23 @@ Measured on **Arduino VENTUNO Q** (`Qualcomm Dragonwing QCS8275`, `Adreno A623`,
 
 | Path | Description |
 | :--- | :--- |
-| [`vkblox_core/`](vkblox_core/) | Standalone C++20 / Vulkan 1.2+ volumetric mapping core, GLSL shaders, CPU reference oracle, and tests |
-| [`ros2/vkblox_msgs/`](ros2/vkblox_msgs/) | ROS 2 message and service definitions (`Mesh`, `DistanceMapSlice`, `VoxelBlockLayer`, `FilePath`) |
-| [`ros2/vkblox_ros_common/`](ros2/vkblox_ros_common/) | Conversions between `vkblox_core` data structures and ROS 2 messages |
-| [`ros2/vkblox_ros/`](ros2/vkblox_ros/) | `vkblox_node` ROS 2 component and standalone executable |
-| [`ros2/vkblox_nav2/`](ros2/vkblox_nav2/) | `VkbloxCostmapLayer` Nav2 costmap plugin |
-| [`ros2/vkblox_rviz_plugin/`](ros2/vkblox_rviz_plugin/) | `VkbloxMesh` and `VkbloxVoxelBlockLayer` RViz2 displays |
-| [`ros2/vkblox_examples/`](ros2/vkblox_examples/) | Launch files, shared Nav2/RViz2 configs, and FastDDS UDP profiles |
-| [`3rd/ventuno_q_segmentation/`](3rd/ventuno_q_segmentation/) | Optional Arduino VENTUNO Q NPU 2D segmentation ROS 2 package (BYOW `mono8` mask publisher) |
-| [`docker/`](docker/) | Docker Compose stack and `demo.sh` runner for development and Isaac Sim 6.2.0 demos |
-| [`docs/`](docs/) | Setup and demo documentation |
+| [`vkblox_core/`](vkblox_core/) | Standalone C++20 / Vulkan 1.2+ volumetric mapping core and GLSL compute shaders |
+| [`ros2/vkblox_msgs/`](ros2/vkblox_msgs/) | ROS 2 message and service definitions |
+| [`ros2/vkblox_ros_common/`](ros2/vkblox_ros_common/) | Conversions between `vkblox_core` types and ROS 2 messages |
+| [`ros2/vkblox_ros/`](ros2/vkblox_ros/) | `vkblox_node` ROS 2 component and executable |
+| [`ros2/vkblox_nav2/`](ros2/vkblox_nav2/) | Nav2 costmap plugin (`VkbloxCostmapLayer`) |
+| [`ros2/vkblox_rviz_plugin/`](ros2/vkblox_rviz_plugin/) | RViz2 displays (`VkbloxMesh`, `VkbloxVoxelBlockLayer`) |
+| [`ros2/vkblox_examples/`](ros2/vkblox_examples/) | Launch files, Nav2/RViz2 configs, and FastDDS UDP profile |
+| [`3rd/ventuno_q_segmentation/`](3rd/ventuno_q_segmentation/) | Arduino VENTUNO Q Hexagon NPU segmentation ROS 2 package |
+| [`docker/`](docker/) | Docker Compose configuration and `demo.sh` runner for Isaac Sim 6.2.0 |
+| [`docs/`](docs/) | Setup and demo guides |
 
 ---
 
 ## Documentation
 
-- **[Development Environment Overview and Setup](docs/development_setup.md)** — Host Docker setup, standalone `vkblox_core` build, Arduino VENTUNO Q target deployment, FastDDS networking, and linting.
-- **[Running the Demos](docs/running_demos.md)** — Distributed Host + Target simulation architecture, 2-stage Isaac Sim 6.2.0 workflow, Nav2 goal navigation, offline `rosbag` playback, and BYOW NPU segmentation.
+- **[Development Setup](docs/development_setup.md)** — Target board build, Isaac Sim pull, and LAN UDP buffer setup.
+- **[Running the Demo](docs/running_demos.md)** — Hardware-in-the-Loop (HIL) demo with Isaac Sim on Host PC and the full autonomy stack on Arduino VENTUNO Q.
 
 ---
 
@@ -101,4 +60,4 @@ Measured on **Arduino VENTUNO Q** (`Qualcomm Dragonwing QCS8275`, `Adreno A623`,
 
 `vkblox` is licensed under the **Apache License 2.0** ([`LICENSE`](LICENSE)).
 
-Upstream copyright notices and third-party attributions—including NVIDIA `nvblox` / `isaac_ros_nvblox` (Apache-2.0), ETH Zurich ASL `voxblox` (BSD-3-Clause), and the Marching Cubes lookup tables (MIT)—are documented in [`NOTICE`](NOTICE). Pretrained DNN weights are not included in this repository.
+Upstream copyright notices and third-party attributions—including NVIDIA `nvblox` / `isaac_ros_nvblox` (Apache-2.0), ETH Zurich ASL `voxblox` (BSD-3-Clause), and Marching Cubes lookup tables (MIT)—are listed in [`NOTICE`](NOTICE). Pretrained DNN weights are not bundled in this repository.
