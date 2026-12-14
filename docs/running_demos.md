@@ -1,99 +1,97 @@
-# Running the Demos
+# Running the Demo
 
-This guide explains how to run the `vkblox` 3D reconstruction and Nav2 navigation demos using Isaac Sim 6.2.0, an optional Arduino VENTUNO Q target board, or offline `rosbag` playback.
+This guide explains how to run the **Arduino VENTUNO Q onboard full-stack** demo using [`ventuno_q_full_stack.launch.py`](../ros2/vkblox_examples/launch/ventuno_q_full_stack.launch.py).
+
+In this setup, the **Host PC** runs only **Isaac Sim 6.2.0** (as the virtual robot and warehouse world), while the **Arduino VENTUNO Q** runs the **entire autonomous navigation stack onboard** — 3D Vulkan TSDF/ESDF/Mesh reconstruction, Hexagon HTP NPU pedestrian segmentation, Nav2, and RViz2 on a monitor connected directly to the board.
 
 Complete [`development_setup.md`](development_setup.md) before running the commands below.
 
 ---
 
-## 1. Distributed Simulation Concept
+## 1. Architecture Overview
 
-Unlike single-machine robotics demos, the primary `vkblox` demo splits the workload across two machines over a local network:
-
-- **Host PC (`x86_64` + NVIDIA RTX GPU)**: Runs Isaac Sim 6.2.0 (warehouse physics, Nova Carter robot, walking pedestrians, RTX camera), `semantic_label_conversion`, the Nav2 navigation stack, and RViz2 inside Docker containers (`network_mode: host`).
-- **Target Board (Arduino VENTUNO Q, `aarch64` + Adreno A623 GPU)**: Runs `vkblox_node` natively using Vulkan 1.2+ Compute to perform real-time 3D TSDF/Color integration, dynamic human occupancy separation, 2D ESDF slicing, and incremental Marching Cubes mesh extraction.
-
-Both machines communicate over 1 GbE LAN using FastDDS UDP (`fastdds_udp.xml`).
+- **Host PC (`x86_64` + NVIDIA RTX GPU)**: Runs only Isaac Sim 6.2.0 (`network_mode: host`). Isaac Sim's built-in `isaacsim.ros2.bridge` publishes `/clock`, `/tf`, `/chassis/odom`, and front camera streams directly over FastDDS UDP and subscribes to `/cmd_vel` — no host ROS 2 container or bridge is required.
+- **Target Board (Arduino VENTUNO Q, `aarch64` + Adreno A623 GPU + Hexagon HTP NPU + HDMI Monitor)**:
+  - **`vkblox_perception_container`** (`component_container_mt`, zero-copy intra-process):
+    - `ventuno_q_segmentation_node`: Receives `/front_stereo_camera/left/image_raw` once over LAN (`SENSOR_DATA` `BEST_EFFORT`), relays it locally as `/ventuno_q/camera/image_raw`, and runs `YOLOv8n-seg` (`INT8`) directly on the **Hexagon HTP NPU** (`tflite_qnn`, 100% HTP offload, ~2.5 ms/frame) to publish `/npu_segmentation/mask`.
+    - `vkblox_node`: Runs **Vulkan 1.2+ Compute** on the **Adreno A623 GPU** for real-time 3D TSDF/Color integration, dynamic pedestrian occupancy separation, 2D ESDF slicing, and incremental Marching Cubes meshing.
+  - **`vkblox_nav2_container`** (`component_container_mt`, zero-copy intra-process): Runs the full Nav2 stack (`controller_server`, `smoother_server`, `planner_server`, `behavior_server`, `bt_navigator`, `waypoint_follower`, `velocity_smoother`, `lifecycle_manager_navigation`) using `vkblox::nav2::VkbloxCostmapLayer`.
+  - **`rviz2`**: Opens directly on the HDMI monitor connected to the Arduino VENTUNO Q (`DISPLAY=:0`) so you can inspect the live 3D mesh and send navigation goals directly from the board.
 
 ```mermaid
 flowchart LR
-  subgraph HOST["Host PC (Docker, network_mode: host)"]
-    SIM["Isaac Sim 6.2.0\nNova Carter + Warehouse\n+ Walking Pedestrians"]
-    SLC["semantic_label_conversion\n(Person 2D Mask)"]
-    NAV["Nav2 Stack\n(vkblox::nav2::VkbloxCostmapLayer)"]
-    RVIZ["RViz2\n(VkbloxMesh, VkbloxVoxelBlockLayer)"]
-
-    SIM -->|"Semantics + Labels"| SLC
-    NAV -->|"/cmd_vel"| SIM
+  subgraph HOST["Host PC (Isaac Sim 6.2.0 only)"]
+    SIM["Isaac Sim 6.2.0\nNova Carter + Warehouse\n+ Walking Pedestrians\n(Native isaacsim.ros2.bridge)"]
   end
 
-  subgraph TARGET["Target Board (Arduino VENTUNO Q)"]
-    QBX["vkblox_node\n(Adreno A623 · Vulkan Compute)\nTSDF · Color · Dynamic Occ\n2D ESDF · Marching Cubes"]
+  subgraph TARGET["Arduino VENTUNO Q (HDMI Monitor Attached)"]
+    subgraph PERC["vkblox_perception_container (Zero-Copy Intra-Process)"]
+      SEG["ventuno_q_segmentation_node\n(Hexagon HTP NPU · YOLOv8n-seg)"]
+      QBX["vkblox_node\n(Adreno A623 · Vulkan Compute)\nTSDF · Color · Dynamic Occ\n2D ESDF · Marching Cubes"]
+      SEG -->|"/ventuno_q/camera/image_raw\n/npu_segmentation/mask"| QBX
+    end
+
+    subgraph NAVC["vkblox_nav2_container (Zero-Copy Intra-Process)"]
+      NAV["Nav2 Stack\n(vkblox::nav2::VkbloxCostmapLayer)"]
+    end
+
+    RVIZ["RViz2 (HDMI Monitor)\nVkbloxMesh · ESDF · RGB · Depth Overlay"]
+
+    QBX -->|"/vkblox_node/combined_map_slice"| NAV
+    QBX -->|"/vkblox_node/mesh, ESDF, People, Overlay"| RVIZ
+    SEG -->|"/ventuno_q/camera/image_raw"| RVIZ
+    RVIZ -->|"/goal_pose (2D Goal Pose)"| NAV
   end
 
-  SIM -->|"Depth, Color, CameraInfo, /tf, /clock\n(FastDDS UDP)"| QBX
-  SLC -->|"semantic_mono8 Mask\n(FastDDS UDP)"| QBX
-  QBX -->|"/vkblox_node/combined_map_slice\n(FastDDS UDP)"| NAV
-  QBX -->|"/vkblox_node/mesh, ESDF, Dynamic Occ, Overlay\n(FastDDS UDP)"| RVIZ
+  SIM -->|"Depth, RGB, CameraInfo, /tf, /clock\n(FastDDS UDP)"| PERC
+  NAV -->|"/cmd_vel\n(FastDDS UDP)"| SIM
 ```
-
-### Supported Execution Modes
-
-`docker/demo.sh` supports three modes that share the same Nav2 parameters (`carter_nav2.yaml`) and RViz2 layout (`isaac_sim_warehouse.rviz`):
-
-| Mode | Command | Where 3D Mapping Runs | Use Case |
-| :--- | :--- | :--- | :--- |
-| **Target HIL (Primary)** | `./docker/demo.sh vkblox --target ventuno-q` | Arduino VENTUNO Q (Adreno A623) | Hardware-in-the-loop edge evaluation |
-| **Host Local** | `./docker/demo.sh vkblox --local` | Host PC GPU (Vulkan) | Single-machine testing without a target board |
-| **NVIDIA Baseline** | `./docker/demo.sh baseline` | Host PC RTX GPU (CUDA `nvblox`) | Side-by-side A/B comparison against upstream `isaac_ros_nvblox` |
 
 ---
 
-## 2. Two-Stage Persistent Simulation Workflow
+## 2. Target Board Prerequisites (Arduino VENTUNO Q)
 
-Starting Isaac Sim 6.2.0 from scratch loads USD assets and compiles shaders, which takes several minutes. To avoid repeating that startup cost between runs, `docker/demo.sh` separates simulation lifecycle into two stages:
+Run these one-time setup steps on the Arduino VENTUNO Q before launching the demo:
 
-- **Stage 1 (Once)**: Start persistent `isaac-sim` and `isaac-ros` containers with `./docker/demo.sh up`.
-- **Stage 2 (Repeat)**: Keep both containers running. Between tests, stop only ROS 2 processes (`stop-ros`), reset the robot, pedestrians, and `/clock` to `t=0` via `SIGUSR1` (`reset-sim`), and launch the next ROS 2 stack (`baseline` or `vkblox`).
+1. **Connect an HDMI monitor** (and keyboard/mouse) to the Arduino VENTUNO Q and sign in to the Ubuntu desktop session (`DISPLAY=:0`).
+2. **Install Nav2 core packages** (avoid `ros-jazzy-nav2-bringup` to prevent Gazebo/`libasound2t64` conflicts with the Arduino BSP):
+   ```bash
+   sudo apt-get update && sudo apt-get install -y ros-jazzy-navigation2 ros-jazzy-nav2-common
+   ```
+3. **Place the YOLOv8n-seg INT8 TFLite model** on the board:
+   - Default path: `/home/arduino/models/yolov8n-seg-int8.tflite`
+4. **Configure persistent UDP receive/send buffers** (`/etc/sysctl.d/99-vkblox-dds.conf`) on both the Host PC and the Arduino VENTUNO Q to prevent FastDDS packet drops over LAN:
+   ```ini
+   net.core.rmem_max=26214400
+   net.core.rmem_default=4194304
+   net.core.wmem_max=26214400
+   net.core.wmem_default=4194304
+   ```
+   Apply immediately:
+   ```bash
+   sudo sysctl --system
+   ```
+5. **Build the `vkblox` ROS 2 workspace** on the Arduino VENTUNO Q:
+   ```bash
+   source /opt/ros/jazzy/setup.bash
+   cd ~/workspace/vkblox
+   colcon build --build-base build_ros2 --install-base install_ros2 \
+     --packages-select vkblox_core vkblox_msgs vkblox_ros vkblox_nav2 vkblox_rviz_plugin vkblox_examples ventuno_q_segmentation \
+     --cmake-args -DCMAKE_BUILD_TYPE=Release
+   ```
 
-```mermaid
-sequenceDiagram
-  actor User
-  participant Demo as docker/demo.sh
-  participant Sim as isaac-sim Container
-  participant Ros as isaac-ros Container
-  participant Board as Target Board (ventuno-q)
+---
 
-  Note over User,Board: Stage 1 — Start persistent containers once
-  User->>Demo: ./docker/demo.sh up
-  Demo->>Sim: Start persistent container (loads warehouse USD)
-  Demo->>Ros: Start persistent container (idle)
+## 3. Running the Demo
 
-  Note over User,Board: Stage 2 — Fast reset & switch loop (no Sim restart)
-  User->>Demo: ./docker/demo.sh vkblox --target ventuno-q --reset
-  Demo->>Ros: stop-ros (terminate ROS 2 nodes only)
-  Demo->>Board: SSH stop remote vkblox_node
-  Demo->>Sim: kill -USR1 (stop -> play, /clock = 0)
-  Demo->>Board: SSH launch isaac_sim_vkblox_target.launch.py
-  Demo->>Ros: Launch isaac_sim_vkblox_host.launch.py (Nav2 + RViz2)
+### Step 1: Start Isaac Sim 6.2.0 on the Host PC (Once)
 
-  User->>Demo: ./docker/demo.sh baseline --reset
-  Demo->>Ros: stop-ros + SIGUSR1 reset-sim
-  Demo->>Ros: Launch isaac_sim_nvblox_baseline.launch.py
-```
-
-### Stage 1: Start Persistent Containers (Once)
-
-Run from the root of the `vkblox` repository on the Host PC:
+From the root of the `vkblox` repository on the Host PC:
 
 ```bash
 export DISPLAY=:0   # Check active X11 display with: ls /tmp/.X11-unix/
 ./docker/demo.sh up
 ```
-
-Optional flags for `up`:
-- `--headless`: Run Isaac Sim without a GUI window.
-- `--no-people`: Disable walking pedestrians (static warehouse only).
 
 Wait until the warehouse scene finishes loading (about 1–2 minutes on first run):
 
@@ -101,131 +99,88 @@ Wait until the warehouse scene finishes loading (about 1–2 minutes on first ru
 docker compose -f docker/compose.yaml --profile sim logs -f isaac-sim
 ```
 
-Look for the line:
+Look for:
 
 ```text
 [vkblox-sim] Timeline playing. Press Ctrl+C or close window to exit.
 ```
 
-### Stage 2: Launch and Switch Demos
+> [!TIP]
+> Keep the `isaac-sim` container running between runs. You can reset the robot, pedestrians, and `/clock` back to `t=0` at any time with `./docker/demo.sh reset-sim` without restarting Isaac Sim.
 
-#### Option A: `vkblox` on Arduino VENTUNO Q (Target HIL)
+### Step 2: Launch `ventuno_q_full_stack.launch.py` on the Arduino VENTUNO Q
 
-```bash
-./docker/demo.sh vkblox --target ventuno-q --reset
-```
-
-If `vkblox` is installed in a non-default path on the target board, pass `--remote-root`:
-
-```bash
-./docker/demo.sh vkblox --target ventuno-q --remote-root /path/to/vkblox --reset
-```
-
-#### Option B: `vkblox` Locally on the Host PC
-
-```bash
-./docker/demo.sh vkblox --local --reset
-```
-
-#### Option C: Upstream NVIDIA `nvblox` Baseline
-
-```bash
-./docker/demo.sh baseline --reset
-```
-
-#### Useful Stage 2 Flags and Commands
-
-```bash
-# Force colcon rebuild after editing C++ or launch files
-./docker/demo.sh vkblox --target ventuno-q --reset --rebuild
-
-# Disable semantic person mask conversion (static TSDF mode without isaac-ros image)
-./docker/demo.sh vkblox --target ventuno-q --no-mask --reset
-
-# Manual step-by-step control without stopping containers
-./docker/demo.sh stop-ros --target ventuno-q
-./docker/demo.sh reset-sim
-
-# Open an interactive shell inside a running container (isaac-ros | dev | isaac-sim)
-./docker/demo.sh shell
-```
-
-### Shut Down All Containers
-
-When finished with all experiments:
-
-```bash
-./docker/demo.sh down
-```
-
----
-
-## 3. Driving the Robot in RViz2
-
-1. Wait for RViz2 to display the warehouse 3D mesh (`VkbloxMesh`), the 2D ESDF distance slice (`Combined ESDF Slice`), and the Nav2 costmap.
-2. Select **2D Goal Pose** in the RViz2 toolbar.
-3. Click and drag a target pose inside a warehouse aisle.
-4. Nova Carter plans a forward-only Hybrid-A* path (`SmacPlannerHybrid`) using `vkblox::nav2::VkbloxCostmapLayer` and avoids both static shelves and walking pedestrians.
-
-Key RViz2 displays enabled in [`ros2/vkblox_examples/rviz/isaac_sim_warehouse.rviz`](../ros2/vkblox_examples/rviz/isaac_sim_warehouse.rviz):
-
-| Display | Topic (`vkblox` mode) | Description |
-| :--- | :--- | :--- |
-| `VkbloxMesh` | `/vkblox_node/mesh` | Incremental 3D colored TSDF mesh (`vkblox_rviz_plugin/VkbloxMesh`) |
-| `Combined ESDF Slice` | `/vkblox_node/combined_esdf_pointcloud` | 2D static + dynamic ESDF distance field |
-| `People Occupancy` | `/vkblox_node/dynamic_occupancy_layer` | Dynamic pedestrian voxels (`vkblox_rviz_plugin/VkbloxVoxelBlockLayer`) |
-| `Depth Overlay` | `/vkblox_node/dynamic_depth_frame_overlay` | Depth frame with segmented dynamic mask overlay |
-| `Local / Global Costmap` | `/local_costmap/costmap`, `/global_costmap/costmap` | Nav2 binary costmap populated from `/vkblox_node/combined_map_slice` |
-
----
-
-## 4. Offline `rosbag` Playback (Without Isaac Sim)
-
-You can test `vkblox` without an NVIDIA RTX GPU or Isaac Sim by replaying an RGB-D ROS 2 bag from the `dev` container.
-
-1. Start `vkblox_node` on the target board (or in a `dev` container shell):
+#### Option A: Launch directly from a terminal on the Arduino VENTUNO Q
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-source install_ros2/setup.bash
-export FASTRTPS_DEFAULT_PROFILES_FILE=install_ros2/vkblox_examples/share/vkblox_examples/config/fastdds_udp.xml
-ros2 launch vkblox_examples isaac_sim_vkblox_target.launch.py
+source ~/workspace/vkblox/install_ros2/setup.bash
+export FASTRTPS_DEFAULT_PROFILES_FILE=~/workspace/vkblox/ros2/vkblox_examples/config/fastdds_udp.xml
+export DISPLAY=:0
+export XAUTHORITY=$(find /run/user/$(id -u) -maxdepth 1 -name ".mutter-Xwaylandauth.*" | head -n 1)
+
+ros2 launch vkblox_examples ventuno_q_full_stack.launch.py
 ```
 
-2. On the Host PC, open RViz2 and replay your bag file:
+#### Option B: Launch remotely from the Host PC via `docker/demo.sh`
 
 ```bash
-export DISPLAY=:0
-xhost +local:docker
-
-# Terminal 1: RViz2
-docker compose -f docker/compose.yaml run --rm dev bash -c "
-  source /opt/ros/jazzy/setup.bash &&
-  rviz2 -d /workspace/vkblox/ros2/vkblox_examples/rviz/isaac_sim_warehouse.rviz
-"
-
-# Terminal 2: rosbag replay
-docker compose -f docker/compose.yaml run --rm \
-  -v /path/to/bags:/bags:ro dev bash -c "
-  source /opt/ros/jazzy/setup.bash &&
-  ros2 bag play /bags/<your_bag_dir> --clock --rate 1.0
-"
+# Start onboard full-stack on ventuno-q (renders RViz2 on the board's HDMI monitor)
+./docker/demo.sh full-stack --target ventuno-q --reset
 ```
+
+Optional flags:
+- `--remote-root /path/to/vkblox`: Use if `vkblox` is installed in a non-default path on the board.
+- `--x11-forward`: Forward RViz2 to the Host PC via `ssh -Y` if no HDMI monitor is attached to the board.
+
+### Common Launch Arguments (`ventuno_q_full_stack.launch.py`)
+
+| Argument | Default | Description |
+| :--- | :--- | :--- |
+| `use_sim_time` | `true` | Synchronize with Isaac Sim `/clock` |
+| `navigation` | `true` | Launch the onboard Nav2 component container |
+| `rviz` | `true` | Launch RViz2 on the board's display |
+| `enable_segmentation` | `true` | Enable `ventuno_q_segmentation` for pedestrian masking |
+| `seg_backend` | `tflite_qnn` | `tflite_qnn` (direct Hexagon HTP NPU, recommended), `qrb_ros`, or `passthrough_empty` |
+| `seg_model_path` | `/home/arduino/models/yolov8n-seg-int8.tflite` | Path to the YOLOv8n-seg TFLite model on the board |
+| `voxel_size` | `0.05` | TSDF/ESDF voxel size in meters |
+| `mapping_type` | `dynamic` | `dynamic` (static TSDF + dynamic pedestrian occupancy) or `static` |
 
 ---
 
-## 5. External NPU Segmentation (BYOW)
+## 4. Driving the Robot from RViz2 on the Arduino VENTUNO Q
 
-`vkblox` does not bundle DNN weights or NPU inference runtimes (QNN/ONNX). To run an external 2D dynamic object segmentation node on the Arduino VENTUNO Q Hexagon NPU (for example, `yolov8n-seg` via `qrb_ros_nn_inference`), use [`ventuno_q_segmentation.launch.py`](../3rd/ventuno_q_segmentation/launch/ventuno_q_segmentation.launch.py):
+Once RViz2 opens on the monitor connected to the Arduino VENTUNO Q:
 
-```bash
-ros2 launch ventuno_q_segmentation ventuno_q_segmentation.launch.py \
-  backend:=qrb_ros \
-  launch_qrb_inference:=True \
-  model_path:=/home/arduino/models/yolov8n-seg.bin
-```
+1. Confirm that the live 3D colored mesh (`VkbloxMesh`), 2D ESDF distance slice (`Combined Esdf Slice`), front camera RGB (`Front Camera RGB`), and pedestrian mask overlay (`Depth Overlay`) are visible.
+2. Click **2D Goal Pose** in the RViz2 top toolbar.
+3. Click and drag a destination pose inside a warehouse aisle on the 3D view.
+4. The onboard Nav2 stack plans a collision-free Hybrid-A* path (`SmacPlannerHybrid`) using `vkblox::nav2::VkbloxCostmapLayer` and sends `/cmd_vel` to Nova Carter in Isaac Sim while avoiding static shelves and walking pedestrians in real time.
 
-The mask topic expects `sensor_msgs/msg/Image` (`mono8`) where non-zero pixels mark dynamic objects (such as humans) to exclude from static TSDF integration and route into the dynamic occupancy layer.
+Key RViz2 displays configured in [`ros2/vkblox_examples/rviz/isaac_sim_warehouse.rviz`](../ros2/vkblox_examples/rviz/isaac_sim_warehouse.rviz):
+
+| Display | Topic | Description |
+| :--- | :--- | :--- |
+| `VkbloxMesh` | `/vkblox_node/mesh` | Real-time 3D colored TSDF mesh (`vkblox_rviz_plugin/VkbloxMesh`) |
+| `Combined Esdf Slice` | `/vkblox_node/combined_esdf_pointcloud` | 2D static + dynamic ESDF distance field |
+| `People Occupancy` | `/vkblox_node/dynamic_occupancy_layer` | Dynamic pedestrian voxels (`vkblox_rviz_plugin/VkbloxVoxelBlockLayer`) |
+| `Front Camera RGB` | `/ventuno_q/camera/image_raw` | Locally relayed RGB camera feed |
+| `Depth Overlay` | `/vkblox_node/dynamic_depth_frame_overlay` | Depth frame with Hexagon NPU pedestrian mask overlay |
+| `Navigation` | `/local_costmap/costmap`, `/global_costmap/costmap`, `/plan` | Onboard Nav2 costmaps and planned path |
+
+---
+
+## 5. Stopping and Resetting
+
+- **Stop only the ROS 2 stack on the board (keep Isaac Sim running)**:
+  ```bash
+  ./docker/demo.sh stop-ros --target ventuno-q
+  ./docker/demo.sh reset-sim
+  ```
+- **Shut down everything (including Isaac Sim on the Host PC)**:
+  ```bash
+  ./docker/demo.sh down --target ventuno-q
+  ```
 
 ---
 
@@ -233,8 +188,8 @@ The mask topic expects `sensor_msgs/msg/Image` (`mono8`) where non-zero pixels m
 
 | Symptom | Cause | Resolution |
 | :--- | :--- | :--- |
-| RViz2 or Isaac Sim fails to open GUI | X11 access denied or wrong `DISPLAY` | Run `ls /tmp/.X11-unix/` to confirm `DISPLAY` (e.g. `:0` or `:1`), then run `export DISPLAY=:0 && xhost +local:docker`. |
+| RViz2 fails to open on the board's monitor | Missing `DISPLAY` or Xwayland auth cookie | Ensure an HDMI monitor is logged into Ubuntu Desktop (`DISPLAY=:0`) and export `XAUTHORITY=$(find /run/user/$(id -u) -maxdepth 1 -name ".mutter-Xwaylandauth.*" \| head -n 1)`. |
 | `reset-sim` reports `/tmp/vkblox_sim.pid not ready` | Isaac Sim is still loading USD/shaders | Wait for `Timeline playing` in `docker compose -f docker/compose.yaml --profile sim logs -f isaac-sim`. |
-| No mesh or ESDF appears in RViz2 in `--target` mode | FastDDS UDP discovery mismatch or firewall | Verify identical `ROS_DOMAIN_ID`, `fastdds_udp.xml` on both hosts, and open UDP ports `7400–7500`. |
-| Stuttering mesh, `0 Hz` RGB, or `~95–100 MB/s` LAN saturation | Linux UDP receive buffer overflow (`net.core.rmem_max=212992` → `receive buffer errors` → FastDDS `RELIABLE` retransmission storm) | Persistently set `net.core.rmem_max=26214400`, `rmem_default=4194304`, `wmem_max=26214400`, `wmem_default=4194304` in `/etc/sysctl.d/99-vkblox-dds.conf` on both Host PC and target board (see [`development_setup.md`](development_setup.md#7-hosttarget-networking-and-fastdds)). |
-| `demo.sh vkblox --target` fails on SSH | SSH key auth or alias missing | Confirm `ssh -o BatchMode=yes ventuno-q true` succeeds without a password prompt. |
+| No mesh or camera feed appears on the board | FastDDS UDP discovery mismatch or firewall | Verify identical `ROS_DOMAIN_ID`, `fastdds_udp.xml` on both machines, and open UDP ports `7400–7500`. |
+| Stuttering mesh or `~95–100 MB/s` LAN saturation | Linux UDP receive buffer overflow (`net.core.rmem_max=212992`) | Apply `/etc/sysctl.d/99-vkblox-dds.conf` with `26214400` byte buffers on both Host PC and Arduino VENTUNO Q (see Section 2). |
+| Pedestrian mask is not shown in `Depth Overlay` | Missing TFLite model file | Verify `/home/arduino/models/yolov8n-seg-int8.tflite` exists on the Arduino VENTUNO Q. |
