@@ -2,9 +2,11 @@
 
 #include "qublox/gpu/vk_esdf_mesh.hpp"
 #include "qublox/gpu/vk_tsdf_mapper.hpp"
+#include "qublox/vulkan/paged_slab_pool.hpp"
 #include "qublox/vulkan/vk_context.hpp"
 
 #include <cstdint>
+#include <vector>
 
 namespace qublox::gpu {
 
@@ -24,18 +26,27 @@ struct DynamicLayerConfig {
   uint32_t min_consecutive_occupancy_duration_for_reset_ms = 2000u;
 };
 
+enum class Slice2DMode : uint32_t {
+  kStaticOnly = 0u,
+  kCombined = 1u,
+  kDynamicOnly = 2u,
+};
+
 class VulkanDynamicLayer {
  public:
   VulkanDynamicLayer(
       const vk::VulkanContext& ctx,
-      uint32_t max_blocks = 8192u,
+      uint32_t initial_blocks = vk::kBlocksPerChunk,
       const DynamicLayerConfig& config = {});
   ~VulkanDynamicLayer();
 
   VulkanDynamicLayer(const VulkanDynamicLayer&) = delete;
   VulkanDynamicLayer& operator=(const VulkanDynamicLayer&) = delete;
 
+  void sync_capacity(uint32_t required_blocks);
   void reset();
+  // Clears occupancy and freespace voxels for pool slots recycled by VulkanTsdfMapper::decay_blocks().
+  void clear_slots(const std::vector<uint32_t>& slots);
 
   // Integrates dynamic-masked depth pixels into the dynamic Occupancy pool
   // (must be called after mapper.integrate_depth(..., &dynamic_mask)).
@@ -65,8 +76,19 @@ class VulkanDynamicLayer {
   EsdfSlice2D compute_fast_slice_2d(
       const VulkanTsdfMapper& mapper,
       const cpu_ref::EsdfIntegratorConfig& esdf_config,
-      bool use_dynamic = true,
+      Slice2DMode mode,
       double* gpu_ms_out = nullptr);
+
+  EsdfSlice2D compute_fast_slice_2d(
+      const VulkanTsdfMapper& mapper,
+      const cpu_ref::EsdfIntegratorConfig& esdf_config,
+      bool use_dynamic = true,
+      double* gpu_ms_out = nullptr) {
+    return compute_fast_slice_2d(
+        mapper, esdf_config,
+        use_dynamic ? Slice2DMode::kCombined : Slice2DMode::kStaticOnly,
+        gpu_ms_out);
+  }
 
   // Counts currently occupied voxels (log_odds > 0) in the dynamic Occupancy layer.
   size_t count_dynamic_occupied_voxels(const VulkanTsdfMapper& mapper) const;
@@ -79,7 +101,7 @@ class VulkanDynamicLayer {
 
  private:
   const vk::VulkanContext& ctx_;
-  uint32_t max_blocks_ = 8192u;
+  uint32_t capacity_blocks_ = vk::kBlocksPerChunk;
   DynamicLayerConfig config_;
 
   vk::ComputePipeline pipe_occ_integrate_{};
@@ -90,8 +112,8 @@ class VulkanDynamicLayer {
   vk::ComputePipeline pipe_esdf_edt_2d_{};
 
   vk::Buffer buf_linear_slots_{};
-  vk::Buffer buf_occ_pool_{};
-  vk::Buffer buf_freespace_pool_{};
+  vk::PagedSlabPool occ_pool_;
+  vk::PagedSlabPool freespace_pool_;
   vk::Buffer buf_2d_tmp0_{};
   vk::Buffer buf_2d_tmp1_{};
   size_t slice_2d_cap_ = 0u;

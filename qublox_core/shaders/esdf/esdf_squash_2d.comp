@@ -15,17 +15,17 @@ layout(std430, set = 0, binding = 1) readonly buffer HashValuesBuffer {
   uint hash_values[];
 };
 
-layout(std430, set = 0, binding = 2) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 2) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 3) readonly buffer DynamicOccPoolBuffer {
-  float dyn_log_odds[];
-};
+layout(std430, set = 0, binding = 3) readonly buffer DynamicOccChunkTable {
+  OccChunkRef chunks[128];
+} dyn_occ_chunks;
 
-layout(std430, set = 0, binding = 4) readonly buffer FreespacePoolBuffer {
-  uvec4 freespace_voxels[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer FreespaceChunkTable {
+  FreespaceChunkRef chunks[128];
+} freespace_chunks;
 
 layout(std430, set = 0, binding = 5) writeonly buffer DistSq2DBuffer {
   // bits 0..23 = dist_sq (0 if site else max_dist_sq_vox), bit 24 = observed
@@ -44,7 +44,7 @@ layout(push_constant) uniform PushConstants {
   float min_tsdf_weight;
   float max_site_distance_m;
   uint max_dist_sq_vox;
-  uint use_dynamic;
+  uint mode;  // 0 = static only, 1 = combined (static - freespace + dynamic), 2 = dynamic only
 } pc;
 
 const uint kFlagObserved = 1u << 24u;
@@ -89,25 +89,39 @@ void main() {
     }
     int z_start = max(0, pc.min_vz - bz * 8);
     int z_end = min(7, pc.max_vz - bz * 8);
-    uint base = slot * kVoxelsPerBlock;
+    uint cidx = chunk_index_of(slot);
+    uint base = (slot & kChunkMask) << 9u;
+    TsdfChunkRef tsdf_chunk = tsdf_chunks.chunks[cidx];
+    OccChunkRef dyn_chunk = dyn_occ_chunks.chunks[cidx];
+    FreespaceChunkRef fs_chunk = freespace_chunks.chunks[cidx];
 
     for (int lz = z_start; lz <= z_end; ++lz) {
-      uint gidx = base + linear_voxel_index(lx, ly, uint(lz));
-      vec2 tv = tsdf_voxels[gidx];
-      bool static_obs = (tv.y >= pc.min_tsdf_weight);
-      bool dyn_occ = (pc.use_dynamic != 0u) && (dyn_log_odds[gidx] > 0.0);
-
-      if (static_obs || dyn_occ) {
-        any_observed = true;
-      }
-
-      if (dyn_occ) {
-        any_site = true;
-      } else if (static_obs && abs(tv.x) <= pc.max_site_distance_m) {
-        bool hc_free = (pc.use_dynamic != 0u) &&
-                       (freespace_voxels[gidx].w != 0u && freespace_voxels[gidx].z != 0u);
-        if (!hc_free) {
+      uint voff = base + linear_voxel_index(lx, ly, uint(lz));
+      if (pc.mode == 2u) {
+        float dlo = dyn_chunk.log_odds[voff];
+        if (abs(dlo) > 1e-6) {
+          any_observed = true;
+        }
+        if (dlo > 1e-6) {
           any_site = true;
+        }
+      } else {
+        vec2 tv = tsdf_chunk.voxels[voff];
+        bool static_obs = (tv.y >= pc.min_tsdf_weight);
+        bool dyn_occ = (pc.mode == 1u) && (dyn_chunk.log_odds[voff] > 0.0);
+
+        if (static_obs || dyn_occ) {
+          any_observed = true;
+        }
+
+        if (dyn_occ) {
+          any_site = true;
+        } else if (static_obs && abs(tv.x) <= pc.max_site_distance_m) {
+          bool hc_free = (pc.mode == 1u) &&
+                         (fs_chunk.voxels[voff].w != 0u && fs_chunk.voxels[voff].z != 0u);
+          if (!hc_free) {
+            any_site = true;
+          }
         }
       }
     }

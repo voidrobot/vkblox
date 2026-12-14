@@ -222,9 +222,7 @@ cmd_stop_ros() {
 
   if [[ -n "${target_host}" ]]; then
     echo "[demo] Stopping remote qublox_node on '${target_host}'..."
-    ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
-      "pkill -f 'qublox_node|isaac_sim_qublox_target.launch.py|front_cam_rgb_to_optical_tf' 2>/dev/null || true" \
-      >/dev/null 2>&1 || true
+    stop_ros_on_target "${target_host}"
   fi
   echo "[demo] ROS 2 processes stopped."
 }
@@ -366,23 +364,29 @@ cmd_qublox() {
   if [[ "${do_reset}" == "True" ]]; then
     stop_ros_in_container "${service}"
     if [[ -n "${target_host}" ]]; then
-      ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
-        "pkill -f 'qublox_node|isaac_sim_qublox_target.launch.py|front_cam_rgb_to_optical_tf' 2>/dev/null || true" \
-        >/dev/null 2>&1 || true
+      stop_ros_on_target "${target_host}"
     fi
     cmd_reset_sim
   fi
 
-  local remote_pid=""
+  # Script-level state so the EXIT trap remains valid after cmd_qublox returns under set -u.
+  _QUBLOX_CLEANUP_DONE="0"
+  _QUBLOX_CLEANUP_SERVICE="${service}"
+  _QUBLOX_CLEANUP_REMOTE_PID=""
+  _QUBLOX_CLEANUP_TARGET_HOST="${target_host}"
   cleanup_qublox() {
-    stop_ros_in_container "${service}"
-    if [[ -n "${remote_pid:-}" ]]; then
-      kill "${remote_pid}" 2>/dev/null || true
+    if [[ "${_QUBLOX_CLEANUP_DONE:-0}" == "1" ]]; then
+      return 0
     fi
-    if [[ -n "${target_host:-}" ]]; then
-      ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
-        "pkill -f 'qublox_node|isaac_sim_qublox_target.launch.py|front_cam_rgb_to_optical_tf' 2>/dev/null || true" \
-        >/dev/null 2>&1 || true
+    _QUBLOX_CLEANUP_DONE="1"
+    if [[ -n "${_QUBLOX_CLEANUP_SERVICE:-}" ]]; then
+      stop_ros_in_container "${_QUBLOX_CLEANUP_SERVICE}"
+    fi
+    if [[ -n "${_QUBLOX_CLEANUP_REMOTE_PID:-}" ]]; then
+      kill "${_QUBLOX_CLEANUP_REMOTE_PID}" 2>/dev/null || true
+    fi
+    if [[ -n "${_QUBLOX_CLEANUP_TARGET_HOST:-}" ]]; then
+      stop_ros_on_target "${_QUBLOX_CLEANUP_TARGET_HOST}"
     fi
   }
   trap cleanup_qublox EXIT INT TERM
@@ -395,7 +399,7 @@ cmd_qublox() {
        source ${remote_root}/install_ros2/setup.bash && \
        export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/qublox_examples/share/qublox_examples/config/${dds_profile} && \
        ros2 launch qublox_examples isaac_sim_qublox_target.launch.py" </dev/null &
-    remote_pid=$!
+    _QUBLOX_CLEANUP_REMOTE_PID=$!
     sleep 2
   fi
 

@@ -23,9 +23,9 @@ layout(std430, set = 0, binding = 3) readonly buffer HashValuesBuffer {
   uint hash_values[];
 };
 
-layout(std430, set = 0, binding = 4) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
 layout(std430, set = 0, binding = 5) readonly buffer McTablesBuffer {
   // [0..255]: num_triangles[256]
@@ -77,7 +77,8 @@ uint count_voxel_tris(uint v_lin) {
     if (nslot == kInvalidSlot || nslot >= pc.max_blocks) {
       return 0u;
     }
-    vec2 tv = tsdf_voxels[nslot * kVoxelsPerBlock + linear_voxel_index(uint(cv.x), uint(cv.y), uint(cv.z))];
+    uint voff = chunk_voxel_offset(nslot, linear_voxel_index(uint(cv.x), uint(cv.y), uint(cv.z)));
+    vec2 tv = tsdf_chunks.chunks[chunk_index_of(nslot)].voxels[voff];
     if (tv.y < pc.min_weight) {
       return 0u;
     }

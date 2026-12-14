@@ -22,9 +22,11 @@ double timing_ms(const vk::DispatchTiming& t) {
 
 VulkanDynamicLayer::VulkanDynamicLayer(
     const vk::VulkanContext& ctx,
-    uint32_t max_blocks,
+    uint32_t initial_blocks,
     const DynamicLayerConfig& config)
-    : ctx_(ctx), max_blocks_(max_blocks), config_(config) {
+    : ctx_(ctx),
+      capacity_blocks_(initial_blocks == 0u ? vk::kBlocksPerChunk : initial_blocks),
+      config_(config) {
   pipe_occ_integrate_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("integrators/occupancy_integrate.comp.spv"), 6, 20);
   pipe_occ_decay_ = ctx_.create_compute_pipeline(
@@ -38,16 +40,15 @@ VulkanDynamicLayer::VulkanDynamicLayer(
   pipe_esdf_edt_2d_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_edt_2d_pass.comp.spv"), 2, 24);
 
-  buf_linear_slots_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
+  occ_pool_.init(ctx_, kVoxelsPerBlock * sizeof(float), capacity_blocks_);
+  freespace_pool_.init(ctx_, kVoxelsPerBlock * 4u * sizeof(uint32_t), capacity_blocks_);
+  capacity_blocks_ = occ_pool_.capacity_blocks();
+
+  buf_linear_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
   auto* lin = static_cast<uint32_t*>(buf_linear_slots_.mapped);
-  for (uint32_t i = 0u; i < max_blocks_; ++i) {
+  for (uint32_t i = 0u; i < capacity_blocks_; ++i) {
     lin[i] = i;
   }
-
-  buf_occ_pool_ = ctx_.create_storage_buffer(
-      static_cast<VkDeviceSize>(max_blocks_) * kVoxelsPerBlock * sizeof(float), true);
-  buf_freespace_pool_ = ctx_.create_storage_buffer(
-      static_cast<VkDeviceSize>(max_blocks_) * kVoxelsPerBlock * 4u * sizeof(uint32_t), true);
 
   slice_2d_cap_ = size_t{512} * size_t{512};
   buf_2d_tmp0_ = ctx_.create_storage_buffer(slice_2d_cap_ * sizeof(uint32_t), true);
@@ -59,8 +60,8 @@ VulkanDynamicLayer::VulkanDynamicLayer(
 VulkanDynamicLayer::~VulkanDynamicLayer() {
   ctx_.destroy_buffer(buf_2d_tmp1_);
   ctx_.destroy_buffer(buf_2d_tmp0_);
-  ctx_.destroy_buffer(buf_freespace_pool_);
-  ctx_.destroy_buffer(buf_occ_pool_);
+  freespace_pool_.destroy();
+  occ_pool_.destroy();
   ctx_.destroy_buffer(buf_linear_slots_);
 
   ctx_.destroy_compute_pipeline(pipe_esdf_edt_2d_);
@@ -71,13 +72,39 @@ VulkanDynamicLayer::~VulkanDynamicLayer() {
   ctx_.destroy_compute_pipeline(pipe_occ_integrate_);
 }
 
+void VulkanDynamicLayer::sync_capacity(uint32_t required_blocks) {
+  if (required_blocks <= capacity_blocks_) {
+    return;
+  }
+  occ_pool_.ensure_capacity(required_blocks);
+  freespace_pool_.ensure_capacity(required_blocks);
+  capacity_blocks_ = occ_pool_.capacity_blocks();
+
+  ctx_.destroy_buffer(buf_linear_slots_);
+  buf_linear_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+  auto* lin = static_cast<uint32_t*>(buf_linear_slots_.mapped);
+  for (uint32_t i = 0u; i < capacity_blocks_; ++i) {
+    lin[i] = i;
+  }
+}
+
 void VulkanDynamicLayer::reset() {
-  std::memset(buf_occ_pool_.mapped, 0, buf_occ_pool_.size);
-  std::memset(buf_freespace_pool_.mapped, 0, buf_freespace_pool_.size);
+  occ_pool_.zero_all();
+  freespace_pool_.zero_all();
+}
+
+void VulkanDynamicLayer::clear_slots(const std::vector<uint32_t>& slots) {
+  for (uint32_t slot : slots) {
+    if (slot < capacity_blocks_) {
+      occ_pool_.zero_slot(slot);
+      freespace_pool_.zero_slot(slot);
+    }
+  }
 }
 
 double VulkanDynamicLayer::integrate_dynamic_occupancy(
     const VulkanTsdfMapper& mapper, bool mask_only) {
+  sync_capacity(mapper.capacity_blocks());
   const uint32_t visible = mapper.last_visible_count();
   if (visible == 0u) {
     return 0.0;
@@ -100,14 +127,15 @@ double VulkanDynamicLayer::integrate_dynamic_occupancy(
   return timing_ms(ctx_.dispatch_sync(
       pipe_occ_integrate_,
       {&mapper.depth_buffer(), &mapper.mask_buffer(), &mapper.visible_slots_buffer(),
-       &mapper.block_meta_buffer(), &buf_occ_pool_, &mapper.frame_params_buffer()},
+       &mapper.block_meta_buffer(), &occ_pool_.chunk_ptrs_buffer(), &mapper.frame_params_buffer()},
       &pc,
       sizeof(pc),
       visible));
 }
 
 double VulkanDynamicLayer::decay_dynamic_occupancy(const VulkanTsdfMapper& mapper) {
-  const uint32_t count = std::min(mapper.allocated_block_count(), max_blocks_);
+  sync_capacity(mapper.capacity_blocks());
+  const uint32_t count = std::min(mapper.allocated_block_count(), capacity_blocks_);
   if (count == 0u) {
     return 0.0;
   }
@@ -122,7 +150,7 @@ double VulkanDynamicLayer::decay_dynamic_occupancy(const VulkanTsdfMapper& mappe
 
   return timing_ms(ctx_.dispatch_sync(
       pipe_occ_decay_,
-      {&buf_linear_slots_, &buf_occ_pool_},
+      {&buf_linear_slots_, &occ_pool_.chunk_ptrs_buffer()},
       &pc,
       sizeof(pc),
       count));
@@ -133,7 +161,8 @@ double VulkanDynamicLayer::update_freespace(
     uint32_t current_time_ms,
     uint32_t dt_ms,
     float min_tsdf_weight) {
-  const uint32_t count = std::min(mapper.allocated_block_count(), max_blocks_);
+  sync_capacity(mapper.capacity_blocks());
+  const uint32_t count = std::min(mapper.allocated_block_count(), capacity_blocks_);
   if (count == 0u) {
     return 0.0;
   }
@@ -156,7 +185,7 @@ double VulkanDynamicLayer::update_freespace(
 
   return timing_ms(ctx_.dispatch_sync(
       pipe_freespace_update_,
-      {&buf_linear_slots_, &mapper.tsdf_pool_buffer(), &buf_freespace_pool_},
+      {&buf_linear_slots_, &mapper.tsdf_pool_buffer(), &freespace_pool_.chunk_ptrs_buffer()},
       &pc,
       sizeof(pc),
       count));
@@ -167,13 +196,15 @@ EsdfStats VulkanDynamicLayer::compute_combined_esdf_3d(
     VulkanEsdfIntegrator& esdf_integrator,
     const cpu_ref::EsdfIntegratorConfig& esdf_config,
     uint32_t max_propagation_iters) {
+  sync_capacity(mapper.capacity_blocks());
+  esdf_integrator.sync_capacity(mapper.capacity_blocks());
+
   EsdfStats stats{};
   const auto active_slots = mapper.collect_active_slots();
   if (active_slots.empty()) {
     return stats;
   }
-  const uint32_t count = static_cast<uint32_t>(
-      std::min<size_t>({active_slots.size(), max_blocks_, esdf_integrator.max_blocks()}));
+  const uint32_t count = static_cast<uint32_t>(active_slots.size());
   std::memcpy(esdf_integrator.active_slots_buffer().mapped,
               active_slots.data(),
               count * sizeof(uint32_t));
@@ -198,8 +229,9 @@ EsdfStats VulkanDynamicLayer::compute_combined_esdf_3d(
   stats.active_blocks = count;
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
       pipe_esdf_init_combined_,
-      {&esdf_integrator.active_slots_buffer(), &mapper.tsdf_pool_buffer(), &buf_occ_pool_,
-       &buf_freespace_pool_, &esdf_integrator.esdf_pool_buffer()},
+      {&esdf_integrator.active_slots_buffer(), &mapper.tsdf_pool_buffer(),
+       &occ_pool_.chunk_ptrs_buffer(), &freespace_pool_.chunk_ptrs_buffer(),
+       &esdf_integrator.esdf_pool_buffer()},
       &pc,
       sizeof(pc),
       count));
@@ -214,8 +246,9 @@ EsdfStats VulkanDynamicLayer::compute_combined_esdf_3d(
 EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
     const VulkanTsdfMapper& mapper,
     const cpu_ref::EsdfIntegratorConfig& esdf_config,
-    bool use_dynamic,
+    Slice2DMode mode,
     double* gpu_ms_out) {
+  sync_capacity(mapper.capacity_blocks());
   EsdfSlice2D slice{};
   slice.voxel_size = mapper.config().voxel_size_m;
 
@@ -260,7 +293,7 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
     int32_t min_vx, min_vy, min_vz, max_vz;
     uint32_t width, height, hash_mask, max_blocks;
     float min_tsdf_weight, max_site_distance_m;
-    uint32_t max_dist_sq_vox, use_dynamic;
+    uint32_t max_dist_sq_vox, mode;
   } sq_pc{
       min_b.x * kVoxelsPerSide,
       min_b.y * kVoxelsPerSide,
@@ -268,12 +301,12 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
       max_vz,
       static_cast<uint32_t>(slice.width),
       static_cast<uint32_t>(slice.height),
-      mapper.config().hash_capacity - 1u,
-      mapper.config().max_blocks,
+      mapper.hash_capacity() - 1u,
+      mapper.capacity_blocks(),
       esdf_config.min_tsdf_weight,
       esdf_config.max_site_distance_vox * slice.voxel_size,
       max_dist_sq_vox,
-      use_dynamic ? 1u : 0u,
+      static_cast<uint32_t>(mode),
   };
 
   struct EdtPush {
@@ -291,7 +324,7 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
   batch.push_back({
       &pipe_esdf_squash_2d_,
       {&mapper.hash_keys_buffer(), &mapper.hash_values_buffer(), &mapper.tsdf_pool_buffer(),
-       &buf_occ_pool_, &buf_freespace_pool_, &buf_2d_tmp0_},
+       &occ_pool_.chunk_ptrs_buffer(), &freespace_pool_.chunk_ptrs_buffer(), &buf_2d_tmp0_},
       make_pc(&sq_pc, sizeof(sq_pc)),
       (sq_pc.width + 15u) / 16u, (sq_pc.height + 15u) / 16u, 1u});
   batch.push_back({
@@ -317,11 +350,10 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
 
 size_t VulkanDynamicLayer::count_dynamic_occupied_voxels(const VulkanTsdfMapper& mapper) const {
   const auto active_slots = mapper.collect_active_slots();
-  const auto* occ = static_cast<const float*>(buf_occ_pool_.mapped);
   size_t count = 0;
   for (uint32_t slot : active_slots) {
-    if (slot >= max_blocks_) continue;
-    const float* base = occ + static_cast<size_t>(slot) * kVoxelsPerBlock;
+    if (slot >= capacity_blocks_) continue;
+    const auto* base = occ_pool_.slot_ptr<const float>(slot);
     for (int i = 0; i < kVoxelsPerBlock; ++i) {
       if (base[i] > 0.0f) {
         ++count;
@@ -334,11 +366,10 @@ size_t VulkanDynamicLayer::count_dynamic_occupied_voxels(const VulkanTsdfMapper&
 size_t VulkanDynamicLayer::count_high_confidence_freespace_voxels(
     const VulkanTsdfMapper& mapper) const {
   const auto active_slots = mapper.collect_active_slots();
-  const auto* fs = static_cast<const uint32_t*>(buf_freespace_pool_.mapped);
   size_t count = 0;
   for (uint32_t slot : active_slots) {
-    if (slot >= max_blocks_) continue;
-    const uint32_t* base = fs + static_cast<size_t>(slot) * kVoxelsPerBlock * 4u;
+    if (slot >= capacity_blocks_) continue;
+    const auto* base = freespace_pool_.slot_ptr<const uint32_t>(slot);
     for (int i = 0; i < kVoxelsPerBlock; ++i) {
       if (base[i * 4 + 3] != 0u && base[i * 4 + 2] != 0u) {
         ++count;
@@ -359,14 +390,13 @@ void VulkanDynamicLayer::extract_dynamic_occupied_points(
     return;
   }
   const auto* vis_slots = static_cast<const uint32_t*>(mapper.visible_slots_buffer().mapped);
-  const auto* occ = static_cast<const float*>(buf_occ_pool_.mapped);
   const float vs = mapper.config().voxel_size_m;
   float block_buf[kVoxelsPerBlock];
   for (uint32_t vi = 0u; vi < vis_count; ++vi) {
     const uint32_t slot = vis_slots[vi];
-    if (slot >= max_blocks_) continue;
+    if (slot >= capacity_blocks_) continue;
     const Index3D bidx = mapper.block_index_for_slot(slot);
-    std::memcpy(block_buf, occ + static_cast<size_t>(slot) * kVoxelsPerBlock, sizeof(block_buf));
+    std::memcpy(block_buf, occ_pool_.slot_raw_ptr(slot), sizeof(block_buf));
     for (int i = 0; i < kVoxelsPerBlock; ++i) {
       if (block_buf[i] > 0.0f) {
         const int lx = i >> 6;

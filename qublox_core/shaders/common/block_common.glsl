@@ -1,8 +1,42 @@
 #ifndef QUBLOX_BLOCK_COMMON_GLSL
 #define QUBLOX_BLOCK_COMMON_GLSL
 
+#extension GL_EXT_buffer_reference : require
+
 const uint kVoxelsPerSide = 8u;
 const uint kVoxelsPerBlock = 512u;
+
+const uint kBlocksPerChunk = 8192u;
+const uint kChunkShift = 13u;
+const uint kChunkMask = 0x1FFFu;
+
+layout(buffer_reference, std430, buffer_reference_align = 8) buffer TsdfChunkRef {
+  vec2 voxels[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) buffer ColorChunkRef {
+  uvec2 voxels[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer OccChunkRef {
+  float log_odds[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer FreespaceChunkRef {
+  uvec4 voxels[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer EsdfChunkRef {
+  ivec4 voxels[];
+};
+
+uint chunk_index_of(uint slot) {
+  return slot >> kChunkShift;
+}
+
+uint chunk_voxel_offset(uint slot, uint local_idx) {
+  return ((slot & kChunkMask) << 9u) | local_idx;
+}
 
 const uint kEmptyKey = 0xFFFFFFFFu;
 const uint kTombstoneKey = 0xFFFFFFFEu;

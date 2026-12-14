@@ -31,15 +31,7 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
   max_age_frames_ = this->declare_parameter<int>("max_age_frames", 0);
   input_qos_ = this->declare_parameter<std::string>("input_qos", "DEFAULT");
 
-  const int max_blocks = this->declare_parameter<int>("max_blocks", 32768);
-  if (esdf_mode_ == "3d" && max_blocks > 8192) {
-    RCLCPP_WARN(
-        get_logger(),
-        "esdf_mode='3d' with max_blocks=%d requires %d MiB for 3D ESDF pool (may exceed 128 MiB "
-        "maxStorageBufferRange on Adreno A623; consider max_blocks<=8192 for 3D ESDF).",
-        max_blocks,
-        static_cast<int>((static_cast<int64_t>(max_blocks) * 8192LL) / (1024LL * 1024LL)));
-  }
+  const int max_blocks = this->declare_parameter<int>("max_blocks", 0);
 
   vk::ContextOptions ctx_opts{};
   ctx_opts.enable_validation = false;
@@ -47,23 +39,27 @@ QubloxNode::QubloxNode(const rclcpp::NodeOptions& options)
 
   gpu::VulkanTsdfMapperConfig mcfg{};
   mcfg.voxel_size_m = voxel_size_;
-  mcfg.max_blocks = static_cast<uint32_t>(max_blocks);
-  mcfg.hash_capacity = static_cast<uint32_t>(max_blocks) * 4u;
+  mcfg.max_blocks = (max_blocks > 0) ? static_cast<uint32_t>(max_blocks) : 0u;
+  mcfg.initial_blocks =
+      (mcfg.max_blocks > 0u) ? std::min(mcfg.max_blocks, vk::kBlocksPerChunk) : vk::kBlocksPerChunk;
+  mcfg.hash_capacity = 0u;  // Auto power-of-two, grows dynamically via GPU hash_rehash.comp
   mcfg.integrator.max_integration_distance_m = max_integration_distance_m_;
 
   mapper_ = std::make_unique<gpu::VulkanTsdfMapper>(*vk_ctx_, mcfg);
   if (esdf_mode_ == "3d") {
-    esdf_int_ = std::make_unique<gpu::VulkanEsdfIntegrator>(*vk_ctx_, mcfg.max_blocks);
+    esdf_int_ = std::make_unique<gpu::VulkanEsdfIntegrator>(*vk_ctx_, mapper_->capacity_blocks());
   }
-  mesh_ext_ = std::make_unique<gpu::VulkanMeshExtractor>(*vk_ctx_, mcfg.max_blocks, 524288u);
-  dyn_layer_ = std::make_unique<gpu::VulkanDynamicLayer>(*vk_ctx_, mcfg.max_blocks);
+  mesh_ext_ = std::make_unique<gpu::VulkanMeshExtractor>(*vk_ctx_, mapper_->capacity_blocks(), 524288u);
+  dyn_layer_ = std::make_unique<gpu::VulkanDynamicLayer>(*vk_ctx_, mapper_->capacity_blocks());
 
   RCLCPP_INFO(
       get_logger(),
-      "qublox_node initialized on Vulkan device [%s] (voxel=%.3fm, max_blocks=%u, mode=%s, esdf=%s, global_frame=%s)",
+      "qublox_node initialized on Vulkan device [%s] (voxel=%.3fm, max_blocks=%u [0=unlimited], "
+      "initial_blocks=%u, mode=%s, esdf=%s, global_frame=%s)",
       vk_ctx_->device_info().device_name.c_str(),
       voxel_size_,
       mcfg.max_blocks,
+      mapper_->capacity_blocks(),
       mapping_type_.c_str(),
       esdf_mode_.c_str(),
       global_frame_.c_str());
@@ -253,7 +249,11 @@ void QubloxNode::on_depth_image(const sensor_msgs::msg::Image::ConstSharedPtr& m
 
     ++integrated_frames_;
     if ((decay_radius_m_ > 0.0f || max_age_frames_ > 0) && (integrated_frames_ % 30 == 0)) {
-      mapper_->decay_blocks(T_L_C.t, decay_radius_m_, static_cast<uint32_t>(max_age_frames_));
+      const uint32_t evicted =
+          mapper_->decay_blocks(T_L_C.t, decay_radius_m_, static_cast<uint32_t>(max_age_frames_));
+      if (evicted > 0u) {
+        dyn_layer_->clear_slots(mapper_->last_evicted_slots());
+      }
     }
   }
 
@@ -304,8 +304,14 @@ void QubloxNode::on_esdf_timer() {
 
   EsdfSlice2D static_slice{};
   EsdfSlice2D combined_slice{};
+  EsdfSlice2D dynamic_slice{};
   std::vector<Vec3f> dyn_pts;
   bool has_static = false;
+  bool has_dynamic_slice = false;
+  const bool need_dyn_slice_or_grid =
+      (use_dyn &&
+       (pub_dynamic_slice_->get_subscription_count() > 0u ||
+        pub_dynamic_occ_grid_->get_subscription_count() > 0u));
 
   {
     std::lock_guard<std::mutex> lock(gpu_mutex_);
@@ -329,12 +335,15 @@ void QubloxNode::on_esdf_timer() {
     } else {
       if (use_dyn) {
         if (need_static) {
-          static_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
+          static_slice = dyn_layer_->compute_fast_slice_2d(
+              *mapper_, ecfg, gpu::Slice2DMode::kStaticOnly);
           has_static = true;
         }
-        combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, true);
+        combined_slice = dyn_layer_->compute_fast_slice_2d(
+            *mapper_, ecfg, gpu::Slice2DMode::kCombined);
       } else {
-        combined_slice = dyn_layer_->compute_fast_slice_2d(*mapper_, ecfg, false);
+        combined_slice = dyn_layer_->compute_fast_slice_2d(
+            *mapper_, ecfg, gpu::Slice2DMode::kStaticOnly);
         if (need_static) {
           static_slice = combined_slice;
           has_static = true;
@@ -343,6 +352,11 @@ void QubloxNode::on_esdf_timer() {
     }
     if (need_dyn_layer || need_dyn_esdf) {
       dyn_layer_->extract_dynamic_occupied_points(*mapper_, dyn_pts);
+    }
+    if (need_dyn_slice_or_grid && !dyn_pts.empty()) {
+      dynamic_slice = dyn_layer_->compute_fast_slice_2d(
+          *mapper_, ecfg, gpu::Slice2DMode::kDynamicOnly);
+      has_dynamic_slice = true;
     }
   }
 
@@ -367,12 +381,21 @@ void QubloxNode::on_esdf_timer() {
   pub_combined_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
   const bool need_esdf_grid = (pub_esdf_grid_->get_subscription_count() > 0u);
   const bool need_comb_grid = (pub_combined_occ_grid_->get_subscription_count() > 0u);
-  const bool need_dyn_grid = (pub_dynamic_occ_grid_->get_subscription_count() > 0u && !dyn_pts.empty());
-  if (need_esdf_grid || need_comb_grid || need_dyn_grid) {
+  if (need_esdf_grid || need_comb_grid) {
     const auto grid_msg = slice_to_occupancy_grid(combined_slice, header, esdf_slice_height_);
     if (need_esdf_grid) pub_esdf_grid_->publish(grid_msg);
     if (need_comb_grid) pub_combined_occ_grid_->publish(grid_msg);
-    if (need_dyn_grid) pub_dynamic_occ_grid_->publish(grid_msg);
+  }
+  if (pub_dynamic_occ_grid_->get_subscription_count() > 0u) {
+    if (has_dynamic_slice) {
+      pub_dynamic_occ_grid_->publish(
+          slice_to_occupancy_grid(dynamic_slice, header, esdf_slice_height_));
+    } else {
+      nav_msgs::msg::OccupancyGrid empty_grid{};
+      empty_grid.header = header;
+      empty_grid.info.resolution = voxel_size_;
+      pub_dynamic_occ_grid_->publish(empty_grid);
+    }
   }
   if (pub_combined_esdf_pc_->get_subscription_count() > 0u) {
     pub_combined_esdf_pc_->publish(
@@ -387,14 +410,14 @@ void QubloxNode::on_esdf_timer() {
         dyn_pts, voxel_size_, block_size_from_voxel_size(voxel_size_), header));
   }
   if (pub_dynamic_slice_->get_subscription_count() > 0u) {
-    if (dyn_pts.empty()) {
+    if (!has_dynamic_slice) {
       qublox_msgs::msg::DistanceMapSlice empty_slice{};
       empty_slice.header = header;
       empty_slice.resolution = voxel_size_;
       empty_slice.unknown_value = kEsdfUnknownDistance;
       pub_dynamic_slice_->publish(empty_slice);
     } else {
-      pub_dynamic_slice_->publish(slice_to_ros(combined_slice, header, esdf_slice_height_));
+      pub_dynamic_slice_->publish(slice_to_ros(dynamic_slice, header, esdf_slice_height_));
     }
   }
   if (pub_dynamic_esdf_pc_->get_subscription_count() > 0u) {

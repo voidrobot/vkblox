@@ -10,14 +10,14 @@ layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
   uint active_slots[];
 };
 
-layout(std430, set = 0, binding = 1) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 1) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 2) buffer FreespacePoolBuffer {
+layout(std430, set = 0, binding = 2) readonly buffer FreespaceChunkTable {
   // x = last_occupied_ms, y = consecutive_occ_ms, z = is_high_confidence_freespace, w = initialized
-  uvec4 freespace_voxels[];
-};
+  FreespaceChunkRef chunks[128];
+} freespace_chunks;
 
 layout(push_constant) uniform PushConstants {
   uint current_time_ms;
@@ -29,13 +29,15 @@ layout(push_constant) uniform PushConstants {
 } pc;
 
 void update_voxel(uint slot, uint v_lin) {
-  uint gidx = slot * kVoxelsPerBlock + v_lin;
-  vec2 tv = tsdf_voxels[gidx];
+  uint cidx = chunk_index_of(slot);
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
+  vec2 tv = tsdf_chunks.chunks[cidx].voxels[vox_off];
   if (tv.y < pc.min_tsdf_weight) {
     return;
   }
 
-  uvec4 fs = freespace_voxels[gidx];
+  FreespaceChunkRef fs_chunk = freespace_chunks.chunks[cidx];
+  uvec4 fs = fs_chunk.voxels[vox_off];
   if (fs.w == 0u) {
     fs.x = pc.current_time_ms;
     fs.y = 0u;
@@ -58,7 +60,7 @@ void update_voxel(uint slot, uint v_lin) {
     }
   }
 
-  freespace_voxels[gidx] = fs;
+  fs_chunk.voxels[vox_off] = fs;
 }
 
 void main() {

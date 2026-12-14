@@ -1,0 +1,63 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Rehashes all live entries from old open-addressing hash table into a larger table.
+// Tombstones are dropped automatically, restoring probe efficiency.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer OldHashKeysBuffer {
+  uint old_keys[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer OldHashValuesBuffer {
+  uint old_values[];
+};
+
+layout(std430, set = 0, binding = 2) coherent buffer NewHashKeysBuffer {
+  uint new_keys[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer NewHashValuesBuffer {
+  uint new_values[];
+};
+
+layout(std430, set = 0, binding = 4) buffer RehashStateBuffer {
+  uint inserted_count;
+  uint overflow_count;
+} state;
+
+layout(push_constant) uniform PushConstants {
+  uint old_capacity;
+  uint new_hash_mask;
+} pc;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  if (idx >= pc.old_capacity) {
+    return;
+  }
+
+  uint key = old_keys[idx];
+  if (key >= kTombstoneKey) {
+    return;
+  }
+  uint slot = old_values[idx];
+  if (slot == kInvalidSlot) {
+    return;
+  }
+
+  uint dst = hash_u32(key) & pc.new_hash_mask;
+  for (uint probe = 0u; probe < kHashMaxProbe; ++probe) {
+    uint prev = atomicCompSwap(new_keys[dst], kEmptyKey, key);
+    if (prev == kEmptyKey) {
+      new_values[dst] = slot;
+      atomicAdd(state.inserted_count, 1u);
+      return;
+    }
+    dst = (dst + 1u) & pc.new_hash_mask;
+  }
+
+  atomicAdd(state.overflow_count, 1u);
+}

@@ -325,8 +325,16 @@ VulkanContext::VulkanContext(const ContextOptions& options) {
     dmabuf_import_enabled_ = true;
   }
 
+  VkPhysicalDeviceBufferDeviceAddressFeatures bda_features{};
+  bda_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+  if (active_device_info_.feature_buffer_device_address) {
+    bda_features.bufferDeviceAddress = VK_TRUE;
+    bda_enabled_ = true;
+  }
+
   VkDeviceCreateInfo dev_info{};
   dev_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+  dev_info.pNext = bda_enabled_ ? &bda_features : nullptr;
   dev_info.queueCreateInfoCount = 1;
   dev_info.pQueueCreateInfos = &queue_info;
   dev_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
@@ -406,7 +414,13 @@ uint32_t VulkanContext::find_memory_type(
   return UINT32_MAX;
 }
 
-Buffer VulkanContext::create_storage_buffer(VkDeviceSize size, bool prefer_uma) const {
+Buffer VulkanContext::create_storage_buffer(VkDeviceSize size, bool prefer_uma,
+                                            bool enable_bda) const {
+  if (enable_bda && !bda_enabled_) {
+    throw std::runtime_error(
+        "Buffer device address requested, but bufferDeviceAddress is not enabled on this device.");
+  }
+
   Buffer buf{};
   buf.size = size;
 
@@ -416,6 +430,9 @@ Buffer VulkanContext::create_storage_buffer(VkDeviceSize size, bool prefer_uma) 
   buf_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                    VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  if (enable_bda) {
+    buf_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  }
   buf_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
   check_vk(vkCreateBuffer(device_, &buf_info, nullptr, &buf.handle), "vkCreateBuffer");
@@ -449,15 +466,32 @@ Buffer VulkanContext::create_storage_buffer(VkDeviceSize size, bool prefer_uma) 
     throw std::runtime_error("No suitable Vulkan memory type found for storage buffer.");
   }
 
+  VkMemoryAllocateFlagsInfo alloc_flags{};
+  alloc_flags.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+  alloc_flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+
   VkMemoryAllocateInfo alloc_info{};
   alloc_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  alloc_info.pNext = enable_bda ? &alloc_flags : nullptr;
   alloc_info.allocationSize = mem_req.size;
   alloc_info.memoryTypeIndex = mem_type_idx;
 
-  check_vk(vkAllocateMemory(device_, &alloc_info, nullptr, &buf.memory), "vkAllocateMemory");
-  check_vk(vkBindBufferMemory(device_, buf.handle, buf.memory, 0), "vkBindBufferMemory");
-  check_vk(vkMapMemory(device_, buf.memory, 0, size, 0, &buf.mapped), "vkMapMemory");
+  try {
+    check_vk(vkAllocateMemory(device_, &alloc_info, nullptr, &buf.memory), "vkAllocateMemory");
+    check_vk(vkBindBufferMemory(device_, buf.handle, buf.memory, 0), "vkBindBufferMemory");
+    check_vk(vkMapMemory(device_, buf.memory, 0, size, 0, &buf.mapped), "vkMapMemory");
+  } catch (...) {
+    destroy_buffer(buf);
+    throw;
+  }
   buf.memory_properties = chosen_flags;
+
+  if (enable_bda) {
+    VkBufferDeviceAddressInfo addr_info{};
+    addr_info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    addr_info.buffer = buf.handle;
+    buf.device_address = vkGetBufferDeviceAddress(device_, &addr_info);
+  }
 
   return buf;
 }
@@ -548,6 +582,7 @@ void VulkanContext::destroy_buffer(Buffer& buffer) const {
     buffer.memory = VK_NULL_HANDLE;
   }
   buffer.size = 0;
+  buffer.device_address = 0;
 }
 
 ComputePipeline VulkanContext::create_compute_pipeline(
@@ -742,6 +777,11 @@ DispatchTiming VulkanContext::dispatch_batch_sync(
           0,
           static_cast<uint32_t>(item.push_constants.size()),
           item.push_constants.data());
+    }
+    if (item.group_count_x > active_device_info_.max_compute_work_group_count[0] ||
+        item.group_count_y > active_device_info_.max_compute_work_group_count[1] ||
+        item.group_count_z > active_device_info_.max_compute_work_group_count[2]) {
+      throw std::runtime_error("Compute dispatch workgroup count exceeds device maxComputeWorkGroupCount.");
     }
     vkCmdDispatch(cmd, item.group_count_x, item.group_count_y, item.group_count_z);
 

@@ -132,6 +132,31 @@ Camera load_intrinsics_3x3_txt(const std::filesystem::path& path, int width, int
   return cam;
 }
 
+bool png_read_header_safe(png_structp png, png_infop info, FILE* fp) {
+  if (setjmp(png_jmpbuf(png))) {
+    return false;
+  }
+  png_init_io(png, fp);
+  png_read_info(png, info);
+  return true;
+}
+
+bool png_read_update_info_safe(png_structp png, png_infop info) {
+  if (setjmp(png_jmpbuf(png))) {
+    return false;
+  }
+  png_read_update_info(png, info);
+  return true;
+}
+
+bool png_read_image_safe(png_structp png, png_bytep* row_ptrs) {
+  if (setjmp(png_jmpbuf(png))) {
+    return false;
+  }
+  png_read_image(png, row_ptrs);
+  return true;
+}
+
 }  // namespace
 
 DepthImage load_depth_png_16bit(
@@ -152,14 +177,9 @@ DepthImage load_depth_png_16bit(
   if (pg.info == nullptr) {
     throw std::runtime_error("png_create_info_struct failed for: " + path.string());
   }
-  std::vector<uint16_t> raw;
-  std::vector<png_bytep> row_ptrs;
-  if (setjmp(png_jmpbuf(pg.png))) {
-    throw std::runtime_error("libpng read error on depth PNG: " + path.string());
+  if (!png_read_header_safe(pg.png, pg.info, fg.fp)) {
+    throw std::runtime_error("libpng read error on depth PNG header: " + path.string());
   }
-
-  png_init_io(pg.png, fg.fp);
-  png_read_info(pg.png, pg.info);
 
   const uint32_t width = png_get_image_width(pg.png, pg.info);
   const uint32_t height = png_get_image_height(pg.png, pg.info);
@@ -172,14 +192,18 @@ DepthImage load_depth_png_16bit(
 
   // PNG stores 16-bit samples in big-endian; swap to host little-endian.
   png_set_swap(pg.png);
-  png_read_update_info(pg.png, pg.info);
+  if (!png_read_update_info_safe(pg.png, pg.info)) {
+    throw std::runtime_error("libpng update_info error on depth PNG: " + path.string());
+  }
 
-  raw.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
-  row_ptrs.resize(height);
+  std::vector<uint16_t> raw(static_cast<size_t>(width) * static_cast<size_t>(height));
+  std::vector<png_bytep> row_ptrs(height);
   for (uint32_t y = 0; y < height; ++y) {
     row_ptrs[y] = reinterpret_cast<png_bytep>(&raw[static_cast<size_t>(y) * width]);
   }
-  png_read_image(pg.png, row_ptrs.data());
+  if (!png_read_image_safe(pg.png, row_ptrs.data())) {
+    throw std::runtime_error("libpng read error on depth PNG body: " + path.string());
+  }
 
   DepthImage img(static_cast<int>(width), static_cast<int>(height), 0.0f);
   const float inv_scale = 1.0f / depth_scale;
@@ -205,14 +229,9 @@ ColorImage load_color_png_rgba8(const std::filesystem::path& path) {
   if (pg.info == nullptr) {
     throw std::runtime_error("png_create_info_struct failed for: " + path.string());
   }
-  ColorImage img{};
-  std::vector<png_bytep> row_ptrs;
-  if (setjmp(png_jmpbuf(pg.png))) {
-    throw std::runtime_error("libpng read error on color PNG: " + path.string());
+  if (!png_read_header_safe(pg.png, pg.info, fg.fp)) {
+    throw std::runtime_error("libpng read error on color PNG header: " + path.string());
   }
-
-  png_init_io(pg.png, fg.fp);
-  png_read_info(pg.png, pg.info);
 
   const uint32_t width = png_get_image_width(pg.png, pg.info);
   const uint32_t height = png_get_image_height(pg.png, pg.info);
@@ -231,14 +250,18 @@ ColorImage load_color_png_rgba8(const std::filesystem::path& path) {
     png_set_filler(pg.png, 0xFF, PNG_FILLER_AFTER);
   }
 
-  png_read_update_info(pg.png, pg.info);
+  if (!png_read_update_info_safe(pg.png, pg.info)) {
+    throw std::runtime_error("libpng update_info error on color PNG: " + path.string());
+  }
 
-  img = ColorImage(static_cast<int>(width), static_cast<int>(height), 0xFF000000u);
-  row_ptrs.resize(height);
+  ColorImage img(static_cast<int>(width), static_cast<int>(height), 0xFF000000u);
+  std::vector<png_bytep> row_ptrs(height);
   for (uint32_t y = 0; y < height; ++y) {
     row_ptrs[y] = reinterpret_cast<png_bytep>(&img.data[static_cast<size_t>(y) * width]);
   }
-  png_read_image(pg.png, row_ptrs.data());
+  if (!png_read_image_safe(pg.png, row_ptrs.data())) {
+    throw std::runtime_error("libpng read error on color PNG body: " + path.string());
+  }
   return img;
 }
 

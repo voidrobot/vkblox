@@ -12,9 +12,9 @@ layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
   uint active_slots[];
 };
 
-layout(std430, set = 0, binding = 1) buffer EsdfPoolBuffer {
-  ivec4 esdf_voxels[];
-};
+layout(std430, set = 0, binding = 1) readonly buffer EsdfChunkTable {
+  EsdfChunkRef chunks[128];
+} esdf_chunks;
 
 layout(push_constant) uniform PushConstants {
   uint max_dist_sq_vox;
@@ -79,13 +79,14 @@ void sweep_axis(uint axis, uint c0, uint c1) {
 
 void main() {
   uint slot = active_slots[gl_WorkGroupID.x];
-  uint base = slot * kVoxelsPerBlock;
+  EsdfChunkRef esdf_chunk = esdf_chunks.chunks[chunk_index_of(slot)];
+  uint base = (slot & kChunkMask) << 9u;
   uint a = gl_LocalInvocationID.x;
   uint b = gl_LocalInvocationID.y;
 
   // Load 8x8x8 block into shared memory.
   for (uint z = 0u; z < 8u; ++z) {
-    s_vox[a][b][z] = esdf_voxels[base + linear_voxel_index(a, b, z)];
+    s_vox[a][b][z] = esdf_chunk.voxels[base + linear_voxel_index(a, b, z)];
   }
   barrier();
 
@@ -98,6 +99,6 @@ void main() {
 
   // Store back to global memory.
   for (uint z = 0u; z < 8u; ++z) {
-    esdf_voxels[base + linear_voxel_index(a, b, z)] = s_vox[a][b][z];
+    esdf_chunk.voxels[base + linear_voxel_index(a, b, z)] = s_vox[a][b][z];
   }
 }

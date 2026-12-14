@@ -14,9 +14,9 @@ layout(std430, set = 0, binding = 1) readonly buffer HashValuesBuffer {
   uint hash_values[];
 };
 
-layout(std430, set = 0, binding = 2) readonly buffer EsdfPoolBuffer {
-  ivec4 esdf_voxels[];
-};
+layout(std430, set = 0, binding = 2) readonly buffer EsdfChunkTable {
+  EsdfChunkRef chunks[128];
+} esdf_chunks;
 
 layout(std430, set = 0, binding = 3) writeonly buffer Slice2DBuffer {
   float slice_distances[];
@@ -85,9 +85,10 @@ void main() {
     }
     int z_start = max(0, pc.min_vz - bz * 8);
     int z_end = min(7, pc.max_vz - bz * 8);
-    uint base = slot * kVoxelsPerBlock;
+    EsdfChunkRef esdf_chunk = esdf_chunks.chunks[chunk_index_of(slot)];
+    uint base = (slot & kChunkMask) << 9u;
     for (int lz = z_start; lz <= z_end; ++lz) {
-      ivec4 ev = esdf_voxels[base + linear_voxel_index(lx, ly, uint(lz))];
+      ivec4 ev = esdf_chunk.voxels[base + linear_voxel_index(lx, ly, uint(lz))];
       uint raw_w = uint(ev.w);
       if ((raw_w & kFlagObserved) == 0u) {
         continue;

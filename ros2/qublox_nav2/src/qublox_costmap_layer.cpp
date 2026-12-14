@@ -2,11 +2,57 @@
 
 #include <nav2_costmap_2d/cost_values.hpp>
 #include <pluginlib/class_list_macros.hpp>
+#include <tf2/utils.h>
 
 #include <algorithm>
 #include <cmath>
 
 namespace qublox::nav2 {
+
+namespace {
+
+struct Rigid2D {
+  double tx = 0.0;
+  double ty = 0.0;
+  double c = 1.0;
+  double s = 0.0;
+
+  void apply(double x, double y, double& ox, double& oy) const {
+    ox = c * x - s * y + tx;
+    oy = s * x + c * y + ty;
+  }
+};
+
+// Looks up 2D transform target_frame <- source_frame; returns identity if frames match or tf_ unavailable.
+bool lookup_rigid_2d(
+    tf2_ros::Buffer* tf_buf,
+    const std::string& target_frame,
+    const std::string& source_frame,
+    Rigid2D& out) {
+  out = Rigid2D{};
+  if (target_frame.empty() || source_frame.empty() || target_frame == source_frame) {
+    return true;
+  }
+  if (tf_buf == nullptr) {
+    return false;
+  }
+  try {
+    const auto t = tf_buf->lookupTransform(target_frame, source_frame, tf2::TimePointZero);
+    const auto& q = t.transform.rotation;
+    const double yaw = std::atan2(
+        2.0 * (q.w * q.z + q.x * q.y),
+        1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    out.tx = t.transform.translation.x;
+    out.ty = t.transform.translation.y;
+    out.c = std::cos(yaw);
+    out.s = std::sin(yaw);
+    return true;
+  } catch (const tf2::TransformException&) {
+    return false;
+  }
+}
+
+}  // namespace
 
 void QubloxCostmapLayer::onInitialize() {
   auto node = node_.lock();
@@ -63,10 +109,25 @@ void QubloxCostmapLayer::updateBounds(
   const double sx1 = sx0 + static_cast<double>(latest_slice_->width) * latest_slice_->resolution;
   const double sy1 = sy0 + static_cast<double>(latest_slice_->height) * latest_slice_->resolution;
 
-  *min_x = std::min(*min_x, sx0);
-  *min_y = std::min(*min_y, sy0);
-  *max_x = std::max(*max_x, sx1);
-  *max_y = std::max(*max_y, sy1);
+  const std::string global_frame = layered_costmap_->getGlobalFrameID();
+  Rigid2D T_global_slice{};
+  if (lookup_rigid_2d(tf_, global_frame, latest_slice_->header.frame_id, T_global_slice)) {
+    const double cx[4] = {sx0, sx1, sx0, sx1};
+    const double cy[4] = {sy0, sy0, sy1, sy1};
+    for (int k = 0; k < 4; ++k) {
+      double gx = 0.0, gy = 0.0;
+      T_global_slice.apply(cx[k], cy[k], gx, gy);
+      *min_x = std::min(*min_x, gx);
+      *min_y = std::min(*min_y, gy);
+      *max_x = std::max(*max_x, gx);
+      *max_y = std::max(*max_y, gy);
+    }
+  } else {
+    *min_x = std::min(*min_x, sx0);
+    *min_y = std::min(*min_y, sy0);
+    *max_x = std::max(*max_x, sx1);
+    *max_y = std::max(*max_y, sy1);
+  }
 }
 
 bool QubloxCostmapLayer::lookup_slice_distance(double wx, double wy, float& dist_out) const {
@@ -85,7 +146,7 @@ bool QubloxCostmapLayer::lookup_slice_distance(double wx, double wy, float& dist
     return false;
   }
   const float d = latest_slice_->data[idx];
-  if (d <= latest_slice_->unknown_value * 0.5f) {
+  if (!std::isfinite(d) || d <= latest_slice_->unknown_value * 0.5f) {
     return false;
   }
   dist_out = d;
@@ -99,16 +160,25 @@ void QubloxCostmapLayer::updateCosts(
   std::lock_guard<std::mutex> lock(slice_mutex_);
   if (!latest_slice_) return;
 
+  const std::string global_frame = layered_costmap_->getGlobalFrameID();
+  Rigid2D T_slice_global{};
+  if (!lookup_rigid_2d(tf_, latest_slice_->header.frame_id, global_frame, T_slice_global)) {
+    return;
+  }
+
   for (int j = min_j; j < max_j; ++j) {
     for (int i = min_i; i < max_i; ++i) {
       double wx = 0.0;
       double wy = 0.0;
       master_grid.mapToWorld(static_cast<unsigned int>(i), static_cast<unsigned int>(j), wx, wy);
+      double sx = 0.0;
+      double sy = 0.0;
+      T_slice_global.apply(wx, wy, sx, sy);
 
       float dist = 0.0f;
       const unsigned int ui = static_cast<unsigned int>(i);
       const unsigned int uj = static_cast<unsigned int>(j);
-      if (!lookup_slice_distance(wx, wy, dist)) {
+      if (!lookup_slice_distance(sx, sy, dist)) {
         if (ui < size_x_ && uj < size_y_) {
           setCost(ui, uj, nav2_costmap_2d::NO_INFORMATION);
         }

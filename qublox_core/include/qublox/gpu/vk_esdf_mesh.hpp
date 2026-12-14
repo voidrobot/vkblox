@@ -5,6 +5,7 @@
 #include "qublox/io/ply_writer.hpp"
 #include "qublox/map/layer.hpp"
 #include "qublox/sensors/image.hpp"
+#include "qublox/vulkan/paged_slab_pool.hpp"
 #include "qublox/vulkan/vk_context.hpp"
 
 #include <cstdint>
@@ -25,11 +26,13 @@ struct MeshStats {
 
 class VulkanEsdfIntegrator {
  public:
-  VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_t max_blocks = 8192u);
+  VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_t initial_blocks = vk::kBlocksPerChunk);
   ~VulkanEsdfIntegrator();
 
   VulkanEsdfIntegrator(const VulkanEsdfIntegrator&) = delete;
   VulkanEsdfIntegrator& operator=(const VulkanEsdfIntegrator&) = delete;
+
+  void sync_capacity(uint32_t required_blocks);
 
   EsdfStats compute_esdf_3d(
       const VulkanTsdfMapper& mapper,
@@ -45,8 +48,9 @@ class VulkanEsdfIntegrator {
       uint32_t max_propagation_iters = 16u);
 
   const vk::Buffer& active_slots_buffer() const { return buf_active_slots_; }
-  const vk::Buffer& esdf_pool_buffer() const { return buf_esdf_pool_; }
-  uint32_t max_blocks() const { return max_blocks_; }
+  const vk::Buffer& esdf_pool_buffer() const { return esdf_pool_.chunk_ptrs_buffer(); }
+  uint32_t capacity_blocks() const { return capacity_blocks_; }
+  uint32_t max_blocks() const { return capacity_blocks_; }
 
   EsdfSlice2D extract_slice_2d(
       const VulkanTsdfMapper& mapper,
@@ -59,7 +63,7 @@ class VulkanEsdfIntegrator {
 
  private:
   const vk::VulkanContext& ctx_;
-  uint32_t max_blocks_ = 8192u;
+  uint32_t capacity_blocks_ = vk::kBlocksPerChunk;
 
   vk::ComputePipeline pipe_init_{};
   vk::ComputePipeline pipe_sweep_{};
@@ -67,7 +71,7 @@ class VulkanEsdfIntegrator {
   vk::ComputePipeline pipe_slice_2d_{};
 
   vk::Buffer buf_active_slots_{};
-  vk::Buffer buf_esdf_pool_{};
+  vk::PagedSlabPool esdf_pool_;
   vk::Buffer buf_changed_flag_{};
   vk::Buffer buf_slice_2d_{};
   size_t slice_2d_capacity_floats_ = 0u;
@@ -82,12 +86,14 @@ class VulkanMeshExtractor {
  public:
   VulkanMeshExtractor(
       const vk::VulkanContext& ctx,
-      uint32_t max_blocks = 8192u,
+      uint32_t initial_blocks = vk::kBlocksPerChunk,
       uint32_t max_triangles = 524288u);
   ~VulkanMeshExtractor();
 
   VulkanMeshExtractor(const VulkanMeshExtractor&) = delete;
   VulkanMeshExtractor& operator=(const VulkanMeshExtractor&) = delete;
+
+  void sync_capacity(uint32_t required_blocks);
 
   MeshStats extract_mesh(
       const VulkanTsdfMapper& mapper,
@@ -103,7 +109,7 @@ class VulkanMeshExtractor {
 
  private:
   const vk::VulkanContext& ctx_;
-  uint32_t max_blocks_ = 8192u;
+  uint32_t capacity_blocks_ = vk::kBlocksPerChunk;
   uint32_t max_triangles_ = 524288u;
 
   vk::ComputePipeline pipe_mc_count_{};

@@ -79,7 +79,9 @@ void touch_or_insert_block(ivec3 bidx) {
   // Phase 1: probe until kEmptyKey to check if key already exists (prevents duplicates past tombstones),
   // remembering the first tombstone slot encountered.
   uint first_tomb = kInvalidSlot;
+  uint first_tomb_probe = kHashMaxProbe;
   uint empty_slot = kInvalidSlot;
+  uint empty_probe = kHashMaxProbe;
   for (uint probe = 0u; probe < kHashMaxProbe; ++probe) {
     uint cur = hash_keys[idx];
     if (cur == key) {
@@ -88,21 +90,26 @@ void touch_or_insert_block(ivec3 bidx) {
     }
     if (cur == kTombstoneKey && first_tomb == kInvalidSlot) {
       first_tomb = idx;
+      first_tomb_probe = probe;
     } else if (cur == kEmptyKey) {
       empty_slot = idx;
+      empty_probe = probe;
       break;
     }
     idx = (idx + 1u) & mask;
   }
 
   uint start_idx = (first_tomb != kInvalidSlot) ? first_tomb : empty_slot;
+  uint start_probe = (first_tomb != kInvalidSlot) ? first_tomb_probe : empty_probe;
   if (start_idx == kInvalidSlot) {
+    atomicAdd(alloc_state.overflow_count, 1u);
     return;
   }
 
-  // Phase 2: atomically claim a slot starting from first_tomb or empty_slot.
+  // Phase 2: atomically claim a slot starting from first_tomb or empty_slot,
+  // bounded by the remaining probe budget from home so readers always find the key.
   idx = start_idx;
-  for (uint probe = 0u; probe < kHashMaxProbe; ++probe) {
+  for (uint probe = start_probe; probe < kHashMaxProbe; ++probe) {
     uint cur = hash_keys[idx];
     if (cur == key) {
       hash_touched[idx] = frame_id;
@@ -143,6 +150,7 @@ void touch_or_insert_block(ivec3 bidx) {
     }
     idx = (idx + 1u) & mask;
   }
+  atomicAdd(alloc_state.overflow_count, 1u);
 }
 
 void main() {

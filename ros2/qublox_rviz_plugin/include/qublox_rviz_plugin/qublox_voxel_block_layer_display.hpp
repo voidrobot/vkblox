@@ -7,7 +7,9 @@
 #include <rviz_common/properties/float_property.hpp>
 #include <rviz_rendering/objects/point_cloud.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <unordered_map>
 
 namespace qublox::rviz {
 
@@ -34,7 +36,8 @@ class QubloxVoxelBlockLayerDisplay
   rviz_common::properties::FloatProperty* ceiling_height_property_ = nullptr;
 
   std::unique_ptr<rviz_rendering::PointCloud> cloud_;
-  qublox_msgs::msg::VoxelBlockLayer::ConstSharedPtr last_msg_;
+  float voxel_size_m_ = 0.05f;
+  std::unordered_map<uint64_t, qublox_msgs::msg::VoxelBlock> block_cache_;
 };
 
 }  // namespace qublox::rviz

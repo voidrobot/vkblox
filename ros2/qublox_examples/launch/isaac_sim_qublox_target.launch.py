@@ -30,8 +30,8 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "max_blocks",
-            default_value="32768",
-            description="Maximum GPU voxel block slab pool capacity (32768 fits 128 MiB SSBO on Adreno A623).",
+            default_value="0",
+            description="Maximum GPU voxel block pool capacity (0 = unlimited dynamic BDA chunked pool).",
         ),
         DeclareLaunchArgument(
             "decay_radius_m",

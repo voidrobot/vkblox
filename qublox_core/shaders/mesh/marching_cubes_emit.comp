@@ -22,13 +22,13 @@ layout(std430, set = 0, binding = 3) readonly buffer HashValuesBuffer {
   uint hash_values[];
 };
 
-layout(std430, set = 0, binding = 4) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 5) readonly buffer ColorPoolBuffer {
-  uvec2 color_voxels[];
-};
+layout(std430, set = 0, binding = 5) readonly buffer ColorChunkTable {
+  ColorChunkRef chunks[128];
+} color_chunks;
 
 layout(std430, set = 0, binding = 6) readonly buffer McTablesBuffer {
   int mc_tables[];
@@ -95,7 +95,8 @@ void emit_voxel_tris(uint slot, ivec3 bidx, uint v_lin, uint block_base_tri) {
     if (nslot == kInvalidSlot || nslot >= pc.max_blocks) {
       return;
     }
-    vec2 tv = tsdf_voxels[nslot * kVoxelsPerBlock + linear_voxel_index(uint(lv.x), uint(lv.y), uint(lv.z))];
+    uint voff = chunk_voxel_offset(nslot, linear_voxel_index(uint(lv.x), uint(lv.y), uint(lv.z)));
+    vec2 tv = tsdf_chunks.chunks[chunk_index_of(nslot)].voxels[voff];
     if (tv.y < pc.min_weight) {
       return;
     }
@@ -112,7 +113,7 @@ void emit_voxel_tris(uint slot, ivec3 bidx, uint v_lin, uint block_base_tri) {
   }
 
   // Fetch color from the base voxel (fallback light gray if unobserved).
-  uvec2 cvox = color_voxels[slot * kVoxelsPerBlock + v_lin];
+  uvec2 cvox = color_chunks.chunks[chunk_index_of(slot)].voxels[chunk_voxel_offset(slot, v_lin)];
   uint rgba = (uintBitsToFloat(cvox.y) > 0.0) ? cvox.x : 0xFFB4B4B4u;
 
   uint local_base = atomicAdd(s_local_tri, ntris);

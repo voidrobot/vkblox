@@ -28,13 +28,13 @@ layout(std430, set = 0, binding = 4) writeonly buffer FreeSlotsBuffer {
   uint free_slots[];
 };
 
-layout(std430, set = 0, binding = 5) writeonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 5) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 6) writeonly buffer ColorPoolBuffer {
-  uvec2 color_voxels[];
-};
+layout(std430, set = 0, binding = 6) readonly buffer ColorChunkTable {
+  ColorChunkRef chunks[128];
+} color_chunks;
 
 layout(push_constant) uniform PushConstants {
   vec4 center_and_radius_sq;  // xyz = robot pos (m), w = decay_radius_m^2 (<=0 disables radial)
@@ -76,10 +76,13 @@ void main() {
 
   if (evict) {
     // Clear voxel block so recycled slot starts clean.
-    uint base = slot * kVoxelsPerBlock;
+    uint cidx = chunk_index_of(slot);
+    uint base = (slot & kChunkMask) << 9u;
+    TsdfChunkRef tsdf_chunk = tsdf_chunks.chunks[cidx];
+    ColorChunkRef color_chunk = color_chunks.chunks[cidx];
     for (uint i = 0u; i < kVoxelsPerBlock; ++i) {
-      tsdf_voxels[base + i] = vec2(0.0, 0.0);
-      color_voxels[base + i] = uvec2(0u, 0u);
+      tsdf_chunk.voxels[base + i] = vec2(0.0, 0.0);
+      color_chunk.voxels[base + i] = uvec2(0u, 0u);
     }
     hash_keys[idx] = kTombstoneKey;
     hash_values[idx] = kInvalidSlot;

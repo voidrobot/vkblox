@@ -23,9 +23,9 @@ layout(std430, set = 0, binding = 3) readonly buffer BlockMetaBuffer {
   ivec4 block_meta[];
 };
 
-layout(std430, set = 0, binding = 4) buffer OccupancyPoolBuffer {
-  float log_odds[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer OccChunkTable {
+  OccChunkRef chunks[128];
+} occ_chunks;
 
 layout(std430, set = 0, binding = 5) readonly buffer FrameParamsBuffer {
   vec4 t_l_c_row0;
@@ -111,9 +111,10 @@ void integrate_occ_voxel(uint slot, ivec3 bidx, uint v_lin) {
     delta = (sdf <= 0.0) ? pc.occupied_log_odds : pc.free_log_odds;
   }
 
-  uint gidx = slot * kVoxelsPerBlock + v_lin;
-  float cur = log_odds[gidx];
-  log_odds[gidx] = clamp(cur + delta, pc.min_log_odds, pc.max_log_odds);
+  OccChunkRef occ_chunk = occ_chunks.chunks[chunk_index_of(slot)];
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
+  float cur = occ_chunk.log_odds[vox_off];
+  occ_chunk.log_odds[vox_off] = clamp(cur + delta, pc.min_log_odds, pc.max_log_odds);
 }
 
 void main() {

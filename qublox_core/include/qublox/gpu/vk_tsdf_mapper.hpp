@@ -5,6 +5,7 @@
 #include "qublox/map/layer.hpp"
 #include "qublox/sensors/camera.hpp"
 #include "qublox/sensors/image.hpp"
+#include "qublox/vulkan/paged_slab_pool.hpp"
 #include "qublox/vulkan/vk_context.hpp"
 
 #include <cstdint>
@@ -14,9 +15,11 @@ namespace qublox::gpu {
 
 struct VulkanTsdfMapperConfig {
   float voxel_size_m = 0.05f;
-  // Adreno A623 maxStorageBufferRange = 128 MiB -> 16,384 blocks x 4 KiB = 64 MiB (< 128 MiB).
-  uint32_t max_blocks = 16384u;
-  uint32_t hash_capacity = 65536u;  // Must be power-of-two (>= 2 * max_blocks).
+  // 0 = unlimited dynamic growth up to vk::kMaxTotalBlocks (1,048,576 blocks across 128 BDA chunks).
+  // Positive values set an optional hard cap (for bounded tests or memory-constrained profiles).
+  uint32_t max_blocks = 0u;
+  uint32_t initial_blocks = vk::kBlocksPerChunk;
+  uint32_t hash_capacity = 0u;  // 0 = auto power-of-two (>= 4 * initial_blocks).
   uint32_t max_image_width = 1280u;
   uint32_t max_image_height = 720u;
   cpu_ref::TsdfIntegratorConfig integrator{};
@@ -79,13 +82,19 @@ class VulkanTsdfMapper {
   uint32_t frame_id() const { return frame_id_; }
   uint32_t active_block_count() const;
   uint32_t allocated_block_count() const;
+  uint32_t capacity_blocks() const { return capacity_blocks_; }
+  uint32_t hash_capacity() const { return hash_capacity_; }
+  uint32_t chunk_count() const { return tsdf_pool_.chunk_count(); }
+  uint32_t rehash_count() const { return rehash_count_; }
+  const std::vector<uint32_t>& last_evicted_slots() const { return last_evicted_slots_; }
 
   // Shared zero-copy GPU buffer accessors for downstream ESDF, Mesh, and Dynamic layers.
+  // tsdf_pool_buffer() and color_pool_buffer() return BDA chunk pointer tables.
   const vk::Buffer& hash_keys_buffer() const { return buf_hash_keys_; }
   const vk::Buffer& hash_values_buffer() const { return buf_hash_values_; }
   const vk::Buffer& block_meta_buffer() const { return buf_block_meta_; }
-  const vk::Buffer& tsdf_pool_buffer() const { return buf_tsdf_pool_; }
-  const vk::Buffer& color_pool_buffer() const { return buf_color_pool_; }
+  const vk::Buffer& tsdf_pool_buffer() const { return tsdf_pool_.chunk_ptrs_buffer(); }
+  const vk::Buffer& color_pool_buffer() const { return color_pool_.chunk_ptrs_buffer(); }
   const vk::Buffer& depth_buffer() const { return buf_depth_; }
   const vk::Buffer& mask_buffer() const { return buf_mask_; }
   const vk::Buffer& visible_slots_buffer() const { return buf_visible_slots_; }
@@ -103,12 +112,19 @@ class VulkanTsdfMapper {
       const Transform& T_L_C,
       bool has_mask) const;
   void upload_mask(const MaskImage* mask, int width, int height) const;
+  bool grow_capacity(uint32_t target_blocks);
+  bool rehash_table(uint32_t new_hash_capacity);
 
   const vk::VulkanContext& ctx_;
   VulkanTsdfMapperConfig config_;
+  uint32_t hard_max_blocks_ = vk::kMaxTotalBlocks;
+  uint32_t capacity_blocks_ = vk::kBlocksPerChunk;
+  uint32_t hash_capacity_ = 32768u;
+  uint32_t rehash_count_ = 0u;
   uint32_t frame_id_ = 0u;
   uint32_t last_visible_count_ = 0u;
   std::vector<uint8_t> mesh_dirty_flags_;
+  std::vector<uint32_t> last_evicted_slots_;
 
   // Compute pipelines
   vk::ComputePipeline pipe_prefix_block_{};
@@ -119,8 +135,9 @@ class VulkanTsdfMapper {
   vk::ComputePipeline pipe_tsdf_integrate_{};
   vk::ComputePipeline pipe_color_integrate_{};
   vk::ComputePipeline pipe_block_decay_{};
+  vk::ComputePipeline pipe_hash_rehash_{};
 
-  // Pre-allocated UMA storage buffers (zero per-frame Vulkan allocations)
+  // Pre-allocated UMA storage buffers (dynamically grown when capacity increases)
   vk::Buffer buf_depth_{};
   vk::Buffer buf_color_{};
   vk::Buffer buf_mask_{};
@@ -129,6 +146,7 @@ class VulkanTsdfMapper {
   vk::Buffer buf_hash_keys_{};
   vk::Buffer buf_hash_values_{};
   vk::Buffer buf_hash_touched_{};
+  vk::Buffer buf_rehash_state_{};
   vk::Buffer buf_block_meta_{};
   vk::Buffer buf_alloc_state_{};
   vk::Buffer buf_free_slots_{};
@@ -140,8 +158,8 @@ class VulkanTsdfMapper {
   vk::Buffer buf_block_sum_offsets_{};
   vk::Buffer buf_dummy_sum_{};
 
-  vk::Buffer buf_tsdf_pool_{};
-  vk::Buffer buf_color_pool_{};
+  vk::PagedSlabPool tsdf_pool_;
+  vk::PagedSlabPool color_pool_;
 };
 
 }  // namespace qublox::gpu

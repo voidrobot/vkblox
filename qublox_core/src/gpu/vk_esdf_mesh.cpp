@@ -44,14 +44,8 @@ double timing_ms(const vk::DispatchTiming& t) {
 
 // ---------------- VulkanEsdfIntegrator ----------------
 
-VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_t max_blocks)
-    : ctx_(ctx), max_blocks_(max_blocks) {
-  const VkDeviceSize pool_bytes =
-      static_cast<VkDeviceSize>(max_blocks_) * kVoxelsPerBlock * sizeof(EsdfVoxelGpu);
-  if (pool_bytes > ctx_.device_info().max_storage_buffer_range) {
-    throw std::runtime_error("ESDF pool size exceeds device maxStorageBufferRange.");
-  }
-
+VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_t initial_blocks)
+    : ctx_(ctx), capacity_blocks_(initial_blocks == 0u ? vk::kBlocksPerChunk : initial_blocks) {
   pipe_init_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_init.comp.spv"), 3, 12);
   pipe_sweep_ = ctx_.create_compute_pipeline(
@@ -61,8 +55,9 @@ VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_
   pipe_slice_2d_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_slice_2d.comp.spv"), 4, 40);
 
-  buf_active_slots_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
-  buf_esdf_pool_ = ctx_.create_storage_buffer(pool_bytes, true);
+  esdf_pool_.init(ctx_, kVoxelsPerBlock * sizeof(EsdfVoxelGpu), capacity_blocks_);
+  capacity_blocks_ = esdf_pool_.capacity_blocks();
+  buf_active_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
   buf_changed_flag_ = ctx_.create_storage_buffer(sizeof(uint32_t), true);
 
   // Initial 2D slice buffer (512x512 floats = 1 MiB, grows on demand).
@@ -73,7 +68,7 @@ VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_
 VulkanEsdfIntegrator::~VulkanEsdfIntegrator() {
   ctx_.destroy_buffer(buf_slice_2d_);
   ctx_.destroy_buffer(buf_changed_flag_);
-  ctx_.destroy_buffer(buf_esdf_pool_);
+  esdf_pool_.destroy();
   ctx_.destroy_buffer(buf_active_slots_);
 
   ctx_.destroy_compute_pipeline(pipe_slice_2d_);
@@ -82,17 +77,25 @@ VulkanEsdfIntegrator::~VulkanEsdfIntegrator() {
   ctx_.destroy_compute_pipeline(pipe_init_);
 }
 
+void VulkanEsdfIntegrator::sync_capacity(uint32_t required_blocks) {
+  if (required_blocks <= capacity_blocks_) {
+    return;
+  }
+  esdf_pool_.ensure_capacity(required_blocks);
+  capacity_blocks_ = esdf_pool_.capacity_blocks();
+  ctx_.destroy_buffer(buf_active_slots_);
+  buf_active_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+}
+
 EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(
     const VulkanTsdfMapper& mapper,
     const cpu_ref::EsdfIntegratorConfig& config,
     uint32_t max_propagation_iters) {
   EsdfStats stats{};
+  sync_capacity(mapper.capacity_blocks());
   const auto active_slots = mapper.collect_active_slots();
   if (active_slots.empty()) {
     return stats;
-  }
-  if (active_slots.size() > max_blocks_) {
-    throw std::runtime_error("Active block count exceeds VulkanEsdfIntegrator max_blocks.");
   }
 
   stats.active_blocks = static_cast<uint32_t>(active_slots.size());
@@ -117,7 +120,7 @@ EsdfStats VulkanEsdfIntegrator::compute_esdf_3d(
 
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
       pipe_init_,
-      {&buf_active_slots_, &mapper.tsdf_pool_buffer(), &buf_esdf_pool_},
+      {&buf_active_slots_, &mapper.tsdf_pool_buffer(), &esdf_pool_.chunk_ptrs_buffer()},
       &init_pc,
       sizeof(init_pc),
       stats.active_blocks));
@@ -143,7 +146,7 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
   // Initial intra-block 3-axis sweep.
   stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
       pipe_sweep_,
-      {&buf_active_slots_, &buf_esdf_pool_},
+      {&buf_active_slots_, &esdf_pool_.chunk_ptrs_buffer()},
       &max_dist_sq_vox,
       sizeof(max_dist_sq_vox),
       active_block_count));
@@ -157,8 +160,8 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
     uint32_t max_dist_sq_vox;
   };
 
-  const uint32_t hash_mask = mapper.config().hash_capacity - 1u;
-  const uint32_t map_max_blocks = mapper.config().max_blocks;
+  const uint32_t hash_mask = mapper.hash_capacity() - 1u;
+  const uint32_t map_max_blocks = std::min(mapper.capacity_blocks(), capacity_blocks_);
   auto* changed_ptr = static_cast<uint32_t*>(buf_changed_flag_.mapped);
 
   for (uint32_t iter = 0u; iter < max_propagation_iters; ++iter) {
@@ -175,7 +178,7 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
         prop_batch.push_back({
             &pipe_propagate_,
             {&buf_active_slots_, &mapper.block_meta_buffer(), &mapper.hash_keys_buffer(),
-             &mapper.hash_values_buffer(), &buf_esdf_pool_, &buf_changed_flag_},
+             &mapper.hash_values_buffer(), &esdf_pool_.chunk_ptrs_buffer(), &buf_changed_flag_},
             std::move(pc_bytes),
             active_block_count, 1u, 1u});
       }
@@ -189,7 +192,7 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
 
     stats.total_gpu_ms += timing_ms(ctx_.dispatch_sync(
         pipe_sweep_,
-        {&buf_active_slots_, &buf_esdf_pool_},
+        {&buf_active_slots_, &esdf_pool_.chunk_ptrs_buffer()},
         &max_dist_sq_vox,
         sizeof(max_dist_sq_vox),
         active_block_count));
@@ -201,6 +204,7 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
 EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
     const VulkanTsdfMapper& mapper,
     const cpu_ref::EsdfIntegratorConfig& config) {
+  sync_capacity(mapper.capacity_blocks());
   EsdfSlice2D slice{};
   slice.voxel_size = mapper.config().voxel_size_m;
 
@@ -251,15 +255,16 @@ EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
       max_vz,
       static_cast<uint32_t>(slice.width),
       static_cast<uint32_t>(slice.height),
-      mapper.config().hash_capacity - 1u,
-      mapper.config().max_blocks,
+      mapper.hash_capacity() - 1u,
+      mapper.capacity_blocks(),
       slice.voxel_size,
       max_dist_sq_vox,
   };
 
   ctx_.dispatch_sync(
       pipe_slice_2d_,
-      {&mapper.hash_keys_buffer(), &mapper.hash_values_buffer(), &buf_esdf_pool_, &buf_slice_2d_},
+      {&mapper.hash_keys_buffer(), &mapper.hash_values_buffer(),
+       &esdf_pool_.chunk_ptrs_buffer(), &buf_slice_2d_},
       &pc,
       sizeof(pc),
       (pc.width + 15u) / 16u,
@@ -278,15 +283,15 @@ void VulkanEsdfIntegrator::download_esdf_layer(
   out_layer.clear();
   const auto active_slots = mapper.collect_active_slots();
   const auto* metas = static_cast<const BlockMetaGpu*>(mapper.block_meta_buffer().mapped);
-  const auto* pool = static_cast<const EsdfVoxelGpu*>(buf_esdf_pool_.mapped);
   const float voxel_size = mapper.config().voxel_size_m;
   const float max_vox = config.max_esdf_distance_m / voxel_size;
   const float max_sq_vox = max_vox * max_vox;
 
   for (uint32_t slot : active_slots) {
+    if (slot >= capacity_blocks_) continue;
     const Index3D bidx{metas[slot].bx, metas[slot].by, metas[slot].bz};
     auto* blk = out_layer.allocate_block(bidx);
-    const EsdfVoxelGpu* src = pool + static_cast<size_t>(slot) * kVoxelsPerBlock;
+    const auto* src = esdf_pool_.slot_ptr<const EsdfVoxelGpu>(slot);
     for (int i = 0; i < kVoxelsPerBlock; ++i) {
       const uint32_t rw = src[i].dist_and_flags;
       EsdfVoxel& dst = blk->voxels[static_cast<size_t>(i)];
@@ -308,8 +313,10 @@ void VulkanEsdfIntegrator::download_esdf_layer(
 // ---------------- VulkanMeshExtractor ----------------
 
 VulkanMeshExtractor::VulkanMeshExtractor(
-    const vk::VulkanContext& ctx, uint32_t max_blocks, uint32_t max_triangles)
-    : ctx_(ctx), max_blocks_(max_blocks), max_triangles_(max_triangles) {
+    const vk::VulkanContext& ctx, uint32_t initial_blocks, uint32_t max_triangles)
+    : ctx_(ctx),
+      capacity_blocks_(initial_blocks == 0u ? vk::kBlocksPerChunk : initial_blocks),
+      max_triangles_(max_triangles) {
   pipe_mc_count_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("mesh/marching_cubes_count.comp.spv"), 7, 16);
   pipe_mc_emit_ = ctx_.create_compute_pipeline(
@@ -323,9 +330,9 @@ VulkanMeshExtractor::VulkanMeshExtractor(
   buf_mc_tables_ = ctx_.create_storage_buffer(tables.size() * sizeof(int32_t), true);
   std::memcpy(buf_mc_tables_.mapped, tables.data(), tables.size() * sizeof(int32_t));
 
-  buf_active_slots_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
-  buf_tri_counts_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
-  buf_tri_offsets_ = ctx_.create_storage_buffer(max_blocks_ * sizeof(uint32_t), true);
+  buf_active_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+  buf_tri_counts_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+  buf_tri_offsets_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
   buf_out_vertices_ = ctx_.create_storage_buffer(
       static_cast<VkDeviceSize>(max_triangles_) * 3ull * sizeof(MeshVertexGpu), true);
 }
@@ -341,6 +348,21 @@ VulkanMeshExtractor::~VulkanMeshExtractor() {
   ctx_.destroy_compute_pipeline(pipe_mc_count_);
 }
 
+void VulkanMeshExtractor::sync_capacity(uint32_t required_blocks) {
+  if (required_blocks <= capacity_blocks_) {
+    return;
+  }
+  const uint32_t new_cap =
+      ((required_blocks + vk::kBlocksPerChunk - 1u) >> vk::kChunkShift) << vk::kChunkShift;
+  ctx_.destroy_buffer(buf_tri_offsets_);
+  ctx_.destroy_buffer(buf_tri_counts_);
+  ctx_.destroy_buffer(buf_active_slots_);
+  capacity_blocks_ = new_cap;
+  buf_active_slots_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+  buf_tri_counts_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+  buf_tri_offsets_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
+}
+
 MeshStats VulkanMeshExtractor::extract_mesh(
     const VulkanTsdfMapper& mapper,
     io::TriangleMesh& out_mesh,
@@ -354,9 +376,7 @@ MeshStats VulkanMeshExtractor::extract_mesh(
   if (active_slots.empty()) {
     return stats;
   }
-  if (active_slots.size() > max_blocks_) {
-    throw std::runtime_error("Active block count exceeds VulkanMeshExtractor max_blocks.");
-  }
+  sync_capacity(static_cast<uint32_t>(active_slots.size()));
 
   stats.active_blocks = static_cast<uint32_t>(active_slots.size());
   std::memcpy(
@@ -368,8 +388,8 @@ MeshStats VulkanMeshExtractor::extract_mesh(
     float min_weight;
     float voxel_size;
   } count_pc{
-      mapper.config().hash_capacity - 1u,
-      mapper.config().max_blocks,
+      mapper.hash_capacity() - 1u,
+      mapper.capacity_blocks(),
       min_weight,
       mapper.config().voxel_size_m,
   };
@@ -441,9 +461,7 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
   if (target_slots.empty()) {
     return stats;
   }
-  if (target_slots.size() > max_blocks_) {
-    throw std::runtime_error("Target slot count exceeds VulkanMeshExtractor max_blocks.");
-  }
+  sync_capacity(static_cast<uint32_t>(target_slots.size()));
 
   stats.active_blocks = static_cast<uint32_t>(target_slots.size());
   std::memcpy(
@@ -455,8 +473,8 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
     float min_weight;
     float voxel_size;
   } count_pc{
-      mapper.config().hash_capacity - 1u,
-      mapper.config().max_blocks,
+      mapper.hash_capacity() - 1u,
+      mapper.capacity_blocks(),
       min_weight,
       mapper.config().voxel_size_m,
   };

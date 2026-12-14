@@ -89,6 +89,7 @@ struct Buffer {
   VkDeviceSize size = 0;
   VkMemoryPropertyFlags memory_properties = 0;
   void* mapped = nullptr;
+  uint64_t device_address = 0;
 };
 
 struct ComputePipeline {
@@ -120,13 +121,17 @@ class VulkanContext {
   const VulkanDeviceInfo& device_info() const { return active_device_info_; }
   bool validation_enabled() const { return validation_enabled_; }
   bool dmabuf_import_enabled() const { return dmabuf_import_enabled_; }
+  bool buffer_device_address_enabled() const { return bda_enabled_; }
 
   VkDevice device() const { return device_; }
   VkQueue compute_queue() const { return compute_queue_; }
 
   // Allocate storage buffer. Prefers DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT (UMA)
   // when prefer_uma is true, falling back to HOST_VISIBLE | HOST_COHERENT.
-  Buffer create_storage_buffer(VkDeviceSize size, bool prefer_uma = true) const;
+  // When enable_bda is true, allocates with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+  // and populates Buffer::device_address via vkGetBufferDeviceAddress.
+  Buffer create_storage_buffer(VkDeviceSize size, bool prefer_uma = true,
+                               bool enable_bda = false) const;
   // Zero-copy import of an external Linux DMA-BUF file descriptor as a storage buffer.
   // On success, Vulkan takes ownership of dmabuf_fd per VK_KHR_external_memory_fd spec.
   Buffer import_dmabuf_storage_buffer(int dmabuf_fd, VkDeviceSize size) const;
@@ -174,6 +179,7 @@ class VulkanContext {
 
   bool validation_enabled_ = false;
   bool dmabuf_import_enabled_ = false;
+  bool bda_enabled_ = false;
   std::vector<VulkanDeviceInfo> all_devices_;
   VulkanDeviceInfo active_device_info_;
   mutable std::mutex dispatch_mutex_;

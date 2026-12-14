@@ -11,14 +11,14 @@ layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
   uint active_slots[];
 };
 
-layout(std430, set = 0, binding = 1) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];  // x = distance, y = weight
-};
+layout(std430, set = 0, binding = 1) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 2) writeonly buffer EsdfPoolBuffer {
+layout(std430, set = 0, binding = 2) readonly buffer EsdfChunkTable {
   // xyz = parent_direction (voxel coords), w = dist_sq (bits 0..23) | flags (24=observed, 25=site, 26=inside)
-  ivec4 esdf_voxels[];
-};
+  EsdfChunkRef chunks[128];
+} esdf_chunks;
 
 layout(push_constant) uniform PushConstants {
   float min_tsdf_weight;
@@ -31,8 +31,9 @@ const uint kFlagSite     = 1u << 25u;
 const uint kFlagInside   = 1u << 26u;
 
 void init_voxel(uint slot, uint v_lin) {
-  uint gidx = slot * kVoxelsPerBlock + v_lin;
-  vec2 tv = tsdf_voxels[gidx];
+  uint cidx = chunk_index_of(slot);
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
+  vec2 tv = tsdf_chunks.chunks[cidx].voxels[vox_off];
 
   uint flags = 0u;
   uint dist_sq = pc.max_dist_sq_vox;
@@ -49,7 +50,7 @@ void init_voxel(uint slot, uint v_lin) {
     }
   }
 
-  esdf_voxels[gidx] = ivec4(0, 0, 0, int((dist_sq & 0x00FFFFFFu) | flags));
+  esdf_chunks.chunks[cidx].voxels[vox_off] = ivec4(0, 0, 0, int((dist_sq & 0x00FFFFFFu) | flags));
 }
 
 void main() {

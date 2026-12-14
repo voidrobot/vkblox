@@ -25,14 +25,14 @@ layout(std430, set = 0, binding = 4) readonly buffer BlockMetaBuffer {
   ivec4 block_meta[];
 };
 
-layout(std430, set = 0, binding = 5) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 5) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 6) buffer ColorPoolBuffer {
+layout(std430, set = 0, binding = 6) readonly buffer ColorChunkTable {
   // x = rgba_packed (uint32), y = floatBitsToUint(weight)
-  uvec2 color_voxels[];
-};
+  ColorChunkRef chunks[128];
+} color_chunks;
 
 layout(std430, set = 0, binding = 7) readonly buffer FrameParamsBuffer {
   vec4 t_l_c_row0;
@@ -65,8 +65,9 @@ bool is_masked(uint pixel_idx) {
 }
 
 void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
-  uint global_vox_idx = slot * kVoxelsPerBlock + v_lin;
-  vec2 tv = tsdf_voxels[global_vox_idx];
+  uint cidx = chunk_index_of(slot);
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
+  vec2 tv = tsdf_chunks.chunks[cidx].voxels[vox_off];
   float trunc_dist = fp.integ_params.y;
   if (tv.y <= 0.0 || abs(tv.x) > trunc_dist) {
     return;
@@ -101,7 +102,8 @@ void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
-  uvec2 cv = color_voxels[global_vox_idx];
+  ColorChunkRef color_chunk = color_chunks.chunks[cidx];
+  uvec2 cv = color_chunk.voxels[vox_off];
   float w_old = uintBitsToFloat(cv.y);
   float alpha = clamp(fp.integ_params2.z, 0.0, 1.0);
   vec4 c_new = unpackUnorm4x8(color_rgba[pix]);
@@ -116,7 +118,7 @@ void integrate_color_voxel(uint slot, ivec3 bidx, uint v_lin) {
 
   cv.x = packUnorm4x8(c_out);
   cv.y = floatBitsToUint(min(w_old + alpha, fp.integ_params2.x));
-  color_voxels[global_vox_idx] = cv;
+  color_chunk.voxels[vox_off] = cv;
 }
 
 void main() {

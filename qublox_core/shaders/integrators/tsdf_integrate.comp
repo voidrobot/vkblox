@@ -22,10 +22,9 @@ layout(std430, set = 0, binding = 3) readonly buffer BlockMetaBuffer {
   ivec4 block_meta[];
 };
 
-layout(std430, set = 0, binding = 4) buffer TsdfPoolBuffer {
-  // x = distance, y = weight
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
 layout(std430, set = 0, binding = 5) readonly buffer FrameParamsBuffer {
   vec4 t_l_c_row0;
@@ -89,13 +88,14 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
-  uint global_vox_idx = slot * kVoxelsPerBlock + v_lin;
+  TsdfChunkRef tsdf_chunk = tsdf_chunks.chunks[chunk_index_of(slot)];
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
   float d_meas = depth_data[pix];
-  if (isnan(d_meas) || d_meas <= 0.0) {
+  if (isnan(d_meas) || isinf(d_meas) || d_meas <= 0.0) {
     if (fp.integ_params2.y >= 0.0) {
-      vec2 vox = tsdf_voxels[global_vox_idx];
+      vec2 vox = tsdf_chunk.voxels[vox_off];
       vox.y *= fp.integ_params2.y;
-      tsdf_voxels[global_vox_idx] = vox;
+      tsdf_chunk.voxels[vox_off] = vox;
     }
     return;
   }
@@ -114,14 +114,14 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
     return;
   }
 
-  vec2 vox = tsdf_voxels[global_vox_idx];
+  vec2 vox = tsdf_chunk.voxels[vox_off];
   float w_sum = w_meas + vox.y;
   float fused = (sdf * w_meas + vox.x * vox.y) / w_sum;
   fused = clamp(fused, -trunc_dist, trunc_dist);
 
   vox.x = fused;
   vox.y = min(w_sum, fp.integ_params2.x);
-  tsdf_voxels[global_vox_idx] = vox;
+  tsdf_chunk.voxels[vox_off] = vox;
 }
 
 void main() {

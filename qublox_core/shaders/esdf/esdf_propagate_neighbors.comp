@@ -23,9 +23,9 @@ layout(std430, set = 0, binding = 3) readonly buffer HashValuesBuffer {
   uint hash_values[];
 };
 
-layout(std430, set = 0, binding = 4) buffer EsdfPoolBuffer {
-  ivec4 esdf_voxels[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer EsdfChunkTable {
+  EsdfChunkRef chunks[128];
+} esdf_chunks;
 
 layout(std430, set = 0, binding = 5) buffer ChangedFlagBuffer {
   uint any_changed;
@@ -92,8 +92,8 @@ void main() {
               : (pc.axis == 1u) ? uvec3(c0, dst_edge, c1)
                                 : uvec3(c0, c1, dst_edge);
 
-  uint src_gidx = src_slot * kVoxelsPerBlock + linear_voxel_index(src_v.x, src_v.y, src_v.z);
-  ivec4 sv = esdf_voxels[src_gidx];
+  uint src_off = chunk_voxel_offset(src_slot, linear_voxel_index(src_v.x, src_v.y, src_v.z));
+  ivec4 sv = esdf_chunks.chunks[chunk_index_of(src_slot)].voxels[src_off];
   uint src_dist_sq = uint(sv.w) & kDistMask;
   if (src_dist_sq >= pc.max_dist_sq_vox) {
     return;
@@ -111,14 +111,15 @@ void main() {
     return;
   }
 
-  uint dst_gidx = dst_slot * kVoxelsPerBlock + linear_voxel_index(dst_v.x, dst_v.y, dst_v.z);
-  ivec4 dv = esdf_voxels[dst_gidx];
+  EsdfChunkRef dst_chunk = esdf_chunks.chunks[chunk_index_of(dst_slot)];
+  uint dst_off = chunk_voxel_offset(dst_slot, linear_voxel_index(dst_v.x, dst_v.y, dst_v.z));
+  ivec4 dv = dst_chunk.voxels[dst_off];
   uint dst_raw_w = uint(dv.w);
   uint dst_dist_sq = dst_raw_w & kDistMask;
 
   if (pot_sq < dst_dist_sq) {
     uint dst_flags = dst_raw_w & kFlagMask;
-    esdf_voxels[dst_gidx] = ivec4(pot_dir, int((pot_sq & kDistMask) | dst_flags));
+    dst_chunk.voxels[dst_off] = ivec4(pot_dir, int((pot_sq & kDistMask) | dst_flags));
     atomicExchange(changed.any_changed, 1u);
   }
 }

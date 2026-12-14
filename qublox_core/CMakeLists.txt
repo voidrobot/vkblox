@@ -30,6 +30,7 @@ set(QUBLOX_SHADER_SOURCES
   primitives/stream_compact.comp
   hash/hash_mark_visible.comp
   hash/block_decay.comp
+  hash/hash_rehash.comp
   integrators/raycast_alloc.comp
   integrators/tsdf_integrate.comp
   integrators/color_integrate.comp
@@ -163,6 +164,13 @@ if(QUBLOX_BUILD_TESTS)
   target_link_libraries(test_core_unit PRIVATE qublox_core::qublox_core PNG::PNG)
   target_compile_options(test_core_unit PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME test_core_unit COMMAND test_core_unit)
+
+  add_executable(test_vk_dynamic_growth
+    tests/test_vk_dynamic_growth.cpp
+  )
+  target_link_libraries(test_vk_dynamic_growth PRIVATE qublox_core::qublox_core)
+  target_compile_options(test_vk_dynamic_growth PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME test_vk_dynamic_growth COMMAND test_vk_dynamic_growth)
 endif()
 
 # Install & Export (supports pure CMake and colcon find_package(qublox_core REQUIRED))

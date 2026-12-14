@@ -35,7 +35,7 @@ void QubloxVoxelBlockLayerDisplay::onInitialize() {
 
 void QubloxVoxelBlockLayerDisplay::reset() {
   MFDClass::reset();
-  last_msg_.reset();
+  block_cache_.clear();
   if (cloud_) {
     cloud_->clear();
   }
@@ -50,18 +50,18 @@ void QubloxVoxelBlockLayerDisplay::rebuild_cloud() {
     return;
   }
   cloud_->clear();
-  if (!last_msg_) {
+  if (block_cache_.empty()) {
     return;
   }
 
-  const float vs = (last_msg_->voxel_size_m > 1e-4f) ? last_msg_->voxel_size_m : 0.05f;
+  const float vs = (voxel_size_m_ > 1e-4f) ? voxel_size_m_ : 0.05f;
   cloud_->setDimensions(vs, vs, vs);
 
   const bool cut_ceiling = cut_ceiling_property_ ? cut_ceiling_property_->getBool() : false;
   const float ceiling_z = ceiling_height_property_ ? ceiling_height_property_->getFloat() : 1.5f;
 
   std::vector<rviz_rendering::PointCloud::Point> pts;
-  for (const auto& blk : last_msg_->blocks) {
+  for (const auto& [key, blk] : block_cache_) {
     const size_t n = blk.centers.size();
     const bool has_colors = (blk.colors.size() == n);
     for (size_t i = 0; i < n; ++i) {
@@ -69,7 +69,7 @@ void QubloxVoxelBlockLayerDisplay::rebuild_cloud() {
       if (cut_ceiling && p.z > ceiling_z) {
         continue;
       }
-      rviz_rendering::PointCloud::Point pt{};
+      rviz_rendering::PointCloud::Point pt;
       pt.position = Ogre::Vector3(p.x, p.y, p.z);
       if (has_colors) {
         const auto& c = blk.colors[i];
@@ -97,7 +97,28 @@ void QubloxVoxelBlockLayerDisplay::processMessage(
 
   scene_node_->setPosition(position);
   scene_node_->setOrientation(orientation);
-  last_msg_ = msg;
+  if (msg->voxel_size_m > 1e-4f) {
+    voxel_size_m_ = msg->voxel_size_m;
+  }
+  if (msg->clear) {
+    block_cache_.clear();
+  }
+  const size_t nblocks = msg->blocks.size();
+  const bool has_indices = (msg->block_indices.size() == nblocks);
+  for (size_t i = 0; i < nblocks; ++i) {
+    uint64_t key = static_cast<uint64_t>(i);
+    if (has_indices) {
+      const auto& idx = msg->block_indices[i];
+      key = (static_cast<uint64_t>(static_cast<uint32_t>(idx.x + 1048576)) << 42u) |
+            (static_cast<uint64_t>(static_cast<uint32_t>(idx.y + 1048576)) << 21u) |
+            static_cast<uint64_t>(static_cast<uint32_t>(idx.z + 1048576));
+    }
+    if (msg->blocks[i].centers.empty()) {
+      block_cache_.erase(key);
+    } else {
+      block_cache_[key] = msg->blocks[i];
+    }
+  }
   rebuild_cloud();
 }
 

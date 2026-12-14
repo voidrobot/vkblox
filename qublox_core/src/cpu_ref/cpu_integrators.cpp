@@ -175,7 +175,7 @@ std::vector<Index3D> allocate_blocks_in_view_raycast(
   for (int v = 0; v < depth.height; v += stride) {
     for (int u = 0; u < depth.width; u += stride) {
       float d = depth.at(u, v);
-      if (d <= config.min_integration_distance_m) {
+      if (!std::isfinite(d) || d <= config.min_integration_distance_m) {
         continue;
       }
       if (d > config.max_integration_distance_m) {
@@ -245,7 +245,7 @@ size_t integrate_depth_tsdf(
 
           TsdfVoxel& vox = block->at(vx, vy, vz);
           const float d_meas = depth.at(u, v);
-          if (d_meas <= 0.0f) {
+          if (!std::isfinite(d_meas) || d_meas <= 0.0f) {
             if (config.invalid_depth_decay_factor >= 0.0f) {
               vox.weight *= config.invalid_depth_decay_factor;
             }
@@ -342,7 +342,7 @@ size_t integrate_color(
           }
           if (!depth.empty()) {
             const float d_meas = depth.at(u, v);
-            if (d_meas <= 0.0f || std::abs(d_meas - p_C.z) > trunc_dist) {
+            if (!std::isfinite(d_meas) || d_meas <= 0.0f || std::abs(d_meas - p_C.z) > trunc_dist) {
               continue;
             }
           }

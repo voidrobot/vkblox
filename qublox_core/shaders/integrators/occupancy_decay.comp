@@ -11,9 +11,9 @@ layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
   uint active_slots[];
 };
 
-layout(std430, set = 0, binding = 1) buffer OccupancyPoolBuffer {
-  float log_odds[];
-};
+layout(std430, set = 0, binding = 1) readonly buffer OccChunkTable {
+  OccChunkRef chunks[128];
+} occ_chunks;
 
 layout(push_constant) uniform PushConstants {
   float occupied_decay_log_odds;  // negative (e.g. log_odds(0.4) = -0.4055)
@@ -21,14 +21,15 @@ layout(push_constant) uniform PushConstants {
 } pc;
 
 void decay_voxel(uint slot, uint v_lin) {
-  uint gidx = slot * kVoxelsPerBlock + v_lin;
-  float lo = log_odds[gidx];
+  OccChunkRef occ_chunk = occ_chunks.chunks[chunk_index_of(slot)];
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
+  float lo = occ_chunk.log_odds[vox_off];
   if (lo > 0.0) {
     lo = max(0.0, lo + pc.occupied_decay_log_odds);
   } else if (lo < 0.0) {
     lo = min(0.0, lo + pc.free_decay_log_odds);
   }
-  log_odds[gidx] = lo;
+  occ_chunk.log_odds[vox_off] = lo;
 }
 
 void main() {

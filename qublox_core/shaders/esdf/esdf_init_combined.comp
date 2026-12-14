@@ -10,21 +10,21 @@ layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
   uint active_slots[];
 };
 
-layout(std430, set = 0, binding = 1) readonly buffer TsdfPoolBuffer {
-  vec2 tsdf_voxels[];
-};
+layout(std430, set = 0, binding = 1) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
 
-layout(std430, set = 0, binding = 2) readonly buffer DynamicOccPoolBuffer {
-  float dyn_log_odds[];
-};
+layout(std430, set = 0, binding = 2) readonly buffer DynamicOccChunkTable {
+  OccChunkRef chunks[128];
+} dyn_occ_chunks;
 
-layout(std430, set = 0, binding = 3) readonly buffer FreespacePoolBuffer {
-  uvec4 freespace_voxels[];
-};
+layout(std430, set = 0, binding = 3) readonly buffer FreespaceChunkTable {
+  FreespaceChunkRef chunks[128];
+} freespace_chunks;
 
-layout(std430, set = 0, binding = 4) writeonly buffer EsdfPoolBuffer {
-  ivec4 esdf_voxels[];
-};
+layout(std430, set = 0, binding = 4) readonly buffer EsdfChunkTable {
+  EsdfChunkRef chunks[128];
+} esdf_chunks;
 
 layout(push_constant) uniform PushConstants {
   float min_tsdf_weight;
@@ -38,10 +38,11 @@ const uint kFlagSite     = 1u << 25u;
 const uint kFlagInside   = 1u << 26u;
 
 void init_combined_voxel(uint slot, uint v_lin) {
-  uint gidx = slot * kVoxelsPerBlock + v_lin;
-  vec2 tv = tsdf_voxels[gidx];
-  float dlo = dyn_log_odds[gidx];
-  uvec4 fs = freespace_voxels[gidx];
+  uint cidx = chunk_index_of(slot);
+  uint vox_off = chunk_voxel_offset(slot, v_lin);
+  vec2 tv = tsdf_chunks.chunks[cidx].voxels[vox_off];
+  float dlo = dyn_occ_chunks.chunks[cidx].log_odds[vox_off];
+  uvec4 fs = freespace_chunks.chunks[cidx].voxels[vox_off];
 
   uint flags = 0u;
   uint dist_sq = pc.max_dist_sq_vox;
@@ -64,7 +65,7 @@ void init_combined_voxel(uint slot, uint v_lin) {
     flags |= kFlagInside;
   }
 
-  esdf_voxels[gidx] = ivec4(0, 0, 0, int((dist_sq & 0x00FFFFFFu) | flags));
+  esdf_chunks.chunks[cidx].voxels[vox_off] = ivec4(0, 0, 0, int((dist_sq & 0x00FFFFFFu) | flags));
 }
 
 void main() {
