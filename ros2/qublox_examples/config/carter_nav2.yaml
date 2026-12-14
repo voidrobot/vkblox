@@ -164,18 +164,13 @@ local_costmap:
       footprint: "[ [0.14, 0.25], [0.14, -0.25], [-0.607, -0.25], [-0.607, 0.25] ]"
       mark_threshold: 2
       always_send_full_costmap: True
-      plugins: ['nvblox_layer', 'inflation_layer']
+      # Backend costmap layer (nvblox_layer / qublox_layer) is injected at launch time.
+      plugins: ['inflation_layer']
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: True
         cost_scaling_factor: 5.0
         inflation_radius: 0.70
-      nvblox_layer:
-        plugin: "nvblox::nav2::NvbloxCostmapLayer"
-        enabled: True
-        nav2_costmap_global_frame: odom # must match with global_frame of local_costmap
-        nvblox_map_slice_topic: "/nvblox_node/combined_map_slice"
-        convert_to_binary_costmap: True
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -195,18 +190,13 @@ global_costmap:
       track_unknown_space: False
       mark_threshold: 2
       always_send_full_costmap: False
-      plugins: ['nvblox_layer', 'inflation_layer']
+      # Backend costmap layer (nvblox_layer / qublox_layer) is injected at launch time.
+      plugins: ['inflation_layer']
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         enabled: True
         cost_scaling_factor: 5.0
         inflation_radius: 0.70
-      nvblox_layer:
-        plugin: "nvblox::nav2::NvbloxCostmapLayer"
-        enabled: True
-        nav2_costmap_global_frame: map # must match with global_frame of global_costmap
-        nvblox_map_slice_topic: "/nvblox_node/combined_map_slice"
-        convert_to_binary_costmap: True
 map_server:
   ros__parameters:
     use_sim_time: True

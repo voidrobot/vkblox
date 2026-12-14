@@ -6,6 +6,7 @@ out for qublox. By default expects qublox_node to run on the target board
 qublox_node locally on the host instead.
 """
 
+import importlib.util
 import os
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
@@ -27,8 +28,15 @@ def generate_launch_description():
     qublox_examples_dir = get_package_share_directory("qublox_examples")
     nav2_bringup_dir = get_package_share_directory("nav2_bringup")
 
-    nav_params_path = os.path.join(qublox_examples_dir, "config", "carter_nav2_qublox.yaml")
-    rviz_config_path = os.path.join(qublox_examples_dir, "rviz", "isaac_sim_qublox.rviz")
+    base_nav_params = os.path.join(qublox_examples_dir, "config", "carter_nav2.yaml")
+    helper_spec = importlib.util.spec_from_file_location(
+        "_nav2_params", os.path.join(qublox_examples_dir, "launch", "_nav2_params.py")
+    )
+    helper_mod = importlib.util.module_from_spec(helper_spec)
+    helper_spec.loader.exec_module(helper_mod)
+    base_rviz_config = os.path.join(qublox_examples_dir, "rviz", "isaac_sim_warehouse.rviz")
+    nav_params_path = helper_mod.build_nav2_params_file(base_nav_params, "qublox")
+    rviz_config_path = helper_mod.build_rviz_config_file(base_rviz_config, "qublox")
     target_launch_path = os.path.join(
         qublox_examples_dir, "launch", "isaac_sim_qublox_target.launch.py"
     )

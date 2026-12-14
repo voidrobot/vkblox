@@ -1,13 +1,14 @@
 """Baseline Isaac Sim + NVIDIA Isaac ROS nvblox + Nav2 + RViz2 launch file.
 
 Uses the upstream nvblox and semantic_label_conversion packages paired with
-tuned Nav2 parameters (carter_nav2_baseline.yaml) and Figure-2-matched RViz2
-configuration (isaac_sim_nvblox_baseline.rviz) for smooth real-time navigation
-and 3D color mesh + dynamic human removal visualization.
+the shared Nav2 parameters (carter_nav2.yaml + nvblox costmap layer) and
+Figure-2-matched RViz2 configuration (isaac_sim_warehouse.rviz) for
+smooth real-time navigation and 3D color mesh + dynamic human removal visualization.
 
 Requires the qublox-isaac-ros:jazzy container.
 """
 
+import importlib.util
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -35,8 +36,15 @@ def generate_launch_description():
     nvblox_bringup_dir = get_package_share_directory("nvblox_examples_bringup")
     slc_dir = get_package_share_directory("semantic_label_conversion")
 
-    nav_params_file = os.path.join(qublox_examples_dir, "config", "carter_nav2_baseline.yaml")
-    rviz_config_file = os.path.join(qublox_examples_dir, "rviz", "isaac_sim_nvblox_baseline.rviz")
+    base_nav_params = os.path.join(qublox_examples_dir, "config", "carter_nav2.yaml")
+    helper_spec = importlib.util.spec_from_file_location(
+        "_nav2_params", os.path.join(qublox_examples_dir, "launch", "_nav2_params.py")
+    )
+    helper_mod = importlib.util.module_from_spec(helper_spec)
+    helper_spec.loader.exec_module(helper_mod)
+    base_rviz_config = os.path.join(qublox_examples_dir, "rviz", "isaac_sim_warehouse.rviz")
+    nav_params_file = helper_mod.build_nav2_params_file(base_nav_params, "nvblox")
+    rviz_config_file = helper_mod.build_rviz_config_file(base_rviz_config, "nvblox")
 
     return LaunchDescription([
         DeclareLaunchArgument(
