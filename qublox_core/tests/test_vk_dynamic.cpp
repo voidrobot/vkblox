@@ -39,6 +39,130 @@ const qublox::EsdfVoxel* sample_esdf(const qublox::EsdfLayer& layer, const qublo
   return &blk->at(gx - bidx.x * 8, gy - bidx.y * 8, gz - bidx.z * 8);
 }
 
+void test_tsdf_decay_and_lidar_parity(const qublox::vk::VulkanContext& ctx) {
+  constexpr float kVoxelSize = 0.05f;
+
+  // Test 1: decay_tsdf() should evict blocks and return non-empty cleared indices
+  qublox::gpu::VulkanTsdfMapperConfig gcfg{};
+  gcfg.voxel_size_m = kVoxelSize;
+  gcfg.max_blocks = 4096u;
+  gcfg.hash_capacity = 16384u;
+  gcfg.integrator.max_integration_distance_m = 4.0f;
+
+  qublox::gpu::VulkanTsdfMapper mapper(ctx, gcfg);
+
+  // Integrate some depth to allocate blocks
+  qublox::Camera cam{500.0f, 500.0f, 320.0f, 240.0f, 640, 480};
+  qublox::DepthImage depth(640, 480, 2.0f);
+  qublox::MaskImage mask(640, 480, 0u);
+  mapper.integrate_depth(depth, cam, qublox::Transform::identity(), &mask);
+
+  const uint32_t blocks_before = mapper.active_block_count();
+  expect_true(blocks_before > 0u, "TSDF mapper allocated blocks before decay");
+
+  // Verify exclude_last_view protects recently observed blocks
+  const uint32_t evicted_protected = mapper.decay_tsdf(0.5f, 0.2f, true, 10u);
+  expect_true(evicted_protected == 0u, "decay_tsdf(exclude_frames=10) must protect current-view blocks");
+
+  // Decay with exclude_frames=0 to force eviction
+  uint32_t evicted_count = 0u;
+  for (int iter = 0; iter < 5 && evicted_count == 0u; ++iter) {
+    evicted_count += mapper.decay_tsdf(0.5f, 0.2f, true, 0u);
+  }
+  expect_true(evicted_count > 0u, "decay_tsdf(exclude_frames=0) must evict fully decayed blocks");
+
+  // Consume cleared block indices
+  const auto cleared_indices = mapper.consume_cleared_block_indices();
+  expect_true(!cleared_indices.empty(), "consume_cleared_block_indices() must return cleared blocks");
+
+  // Test 2: merge_slices_elementwise_min() should take element-wise minimum respecting unknown_value
+  // Create two synthetic slices
+  qublox::EsdfSlice2D slice_a{};
+  slice_a.width = 4;
+  slice_a.height = 4;
+  slice_a.voxel_size = kVoxelSize;
+  slice_a.distances.resize(16, qublox::kEsdfUnknownDistanceOptimistic);
+  // Set some observed values (negative for obstacles, positive for freespace)
+  slice_a.distances[0] = -0.5f;   // obstacle
+  slice_a.distances[1] = 1.2f;    // freespace
+  slice_a.distances[5] = -0.8f;   // obstacle
+  slice_a.distances[10] = 2.0f;   // freespace
+
+  qublox::EsdfSlice2D slice_b{};
+  slice_b.width = 4;
+  slice_b.height = 4;
+  slice_b.voxel_size = kVoxelSize;
+  slice_b.distances.resize(16, qublox::kEsdfUnknownDistanceOptimistic);
+  slice_b.distances[0] = 0.3f;    // freespace (min with slice_a should be -0.5)
+  slice_b.distances[1] = -0.2f;   // obstacle (min with slice_a should be -0.2)
+  slice_b.distances[5] = 0.9f;    // freespace (min with slice_a should be -0.8)
+  slice_b.distances[10] = 1.5f;   // freespace (min with slice_a should be 1.5)
+
+  // Merge with optimistic unknown value
+  const auto merged = qublox::gpu::VulkanDynamicLayer::merge_slices_elementwise_min(
+      slice_a, slice_b, qublox::kEsdfUnknownDistanceOptimistic);
+
+  // Verify element-wise minimum behavior
+  expect_true(std::abs(merged.distances[0] - (-0.5f)) < 1e-4f,
+              "merge_slices_elementwise_min: cell (0,0) = min(-0.5, 0.3) = -0.5");
+  expect_true(std::abs(merged.distances[1] - (-0.2f)) < 1e-4f,
+              "merge_slices_elementwise_min: cell (1,0) = min(1.2, -0.2) = -0.2");
+  expect_true(std::abs(merged.distances[5] - (-0.8f)) < 1e-4f,
+              "merge_slices_elementwise_min: cell (1,1) = min(-0.8, 0.9) = -0.8");
+  expect_true(std::abs(merged.distances[10] - 1.5f) < 1e-4f,
+              "merge_slices_elementwise_min: cell (2,1) = min(2.0, 1.5) = 1.5");
+
+  // Unknown cells should remain optimistic (1000.0f)
+  expect_true(std::abs(merged.distances[2] - qublox::kEsdfUnknownDistanceOptimistic) < 1e-4f,
+              "merge_slices_elementwise_min: unknown cells remain at optimistic value");
+
+  // Test 3: Lidar pointcloud_to_depth_image() + integrate_lidar() should allocate blocks
+  qublox::Lidar lidar;
+  lidar.num_azimuth_divisions = 1024;
+  lidar.num_elevation_divisions = 16;
+  lidar.vertical_fov_rad = 0.5235987756f;  // 30 degrees
+
+  // Create synthetic 3D ring of points at radius 3.0m
+  std::vector<qublox::Vec3f> ring_points;
+  constexpr float kRingRadius = 3.0f;
+  constexpr int kNumAzimuthSamples = 360;
+  constexpr int kNumElevationSamples = 8;
+
+  for (int az = 0; az < kNumAzimuthSamples; ++az) {
+    const float azimuth_rad = 2.0f * 3.14159265359f * static_cast<float>(az) / 
+                               static_cast<float>(kNumAzimuthSamples);
+    for (int el = 0; el < kNumElevationSamples; ++el) {
+      const float elevation_rad = -0.26179938779f + 0.52359877559f * 
+                                  static_cast<float>(el) / static_cast<float>(kNumElevationSamples);
+      const float x = kRingRadius * std::cos(azimuth_rad) * std::cos(elevation_rad);
+      const float y = kRingRadius * std::sin(azimuth_rad) * std::cos(elevation_rad);
+      const float z = kRingRadius * std::sin(elevation_rad);
+      ring_points.emplace_back(x, y, z);
+    }
+  }
+
+  // Convert point cloud to depth image
+  const auto range_image = lidar.pointcloud_to_depth_image(ring_points);
+  expect_true(range_image.width == lidar.num_azimuth_divisions &&
+              range_image.height == lidar.num_elevation_divisions,
+              "Lidar range image dimensions match lidar config");
+
+  // Reset mapper and integrate lidar data
+  mapper.reset();
+  const auto stats = mapper.integrate_lidar(range_image, lidar, qublox::Transform::identity(), 10.0f);
+  const uint32_t lidar_blocks = mapper.active_block_count();
+  expect_true(stats.visible_blocks > 0u && lidar_blocks > 0u,
+              "integrate_lidar() must allocate and integrate blocks");
+
+  std::cout << std::fixed << std::setprecision(3);
+  std::cout << "[PASS] test_tsdf_decay_and_lidar_parity ("
+            << "blocks_before_decay=" << blocks_before
+            << ", evicted_count=" << evicted_count
+            << ", cleared_indices=" << cleared_indices.size()
+            << ", merged_cell0=" << merged.distances[0] << "m"
+            << ", lidar_allocated_blocks=" << lidar_blocks << ")\n";
+}
+
 void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ctx) {
   qublox::Camera cam{500.0f, 500.0f, 320.0f, 240.0f, 640, 480};
   constexpr float kVoxelSize = 0.05f;
@@ -138,8 +262,8 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
   size_t fast_obs = 0;
   for (float d : fast_slice.distances) {
     if (d > qublox::kEsdfUnknownDistance * 0.5f) {
-      expect_true(d >= 0.0f && d <= ecfg.max_esdf_distance_m + 1e-3f,
-                  "Fast 2D slice distance in [0, max_esdf_distance_m]");
+      expect_true(d >= -ecfg.max_esdf_distance_m - 1e-3f && d <= ecfg.max_esdf_distance_m + 1e-3f,
+                  "Fast 2D slice signed distance in [-max_esdf_distance_m, max_esdf_distance_m]");
       ++fast_obs;
     }
   }
@@ -180,6 +304,7 @@ int main() {
               << ", dmabuf=" << (ctx.dmabuf_import_enabled() ? "ON" : "OFF") << "\n";
 
     test_dynamic_ghost_suppression_and_esdf(ctx);
+    test_tsdf_decay_and_lidar_parity(ctx);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";

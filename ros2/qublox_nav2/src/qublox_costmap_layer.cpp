@@ -23,11 +23,12 @@ struct Rigid2D {
   }
 };
 
-// Looks up 2D transform target_frame <- source_frame; returns identity if frames match or tf_ unavailable.
+// Looks up 2D transform target_frame <- source_frame at stamp (with TimePointZero fallback).
 bool lookup_rigid_2d(
     tf2_ros::Buffer* tf_buf,
     const std::string& target_frame,
     const std::string& source_frame,
+    const rclcpp::Time& stamp,
     Rigid2D& out) {
   out = Rigid2D{};
   if (target_frame.empty() || source_frame.empty() || target_frame == source_frame) {
@@ -36,20 +37,25 @@ bool lookup_rigid_2d(
   if (tf_buf == nullptr) {
     return false;
   }
+  geometry_msgs::msg::TransformStamped t;
   try {
-    const auto t = tf_buf->lookupTransform(target_frame, source_frame, tf2::TimePointZero);
-    const auto& q = t.transform.rotation;
-    const double yaw = std::atan2(
-        2.0 * (q.w * q.z + q.x * q.y),
-        1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-    out.tx = t.transform.translation.x;
-    out.ty = t.transform.translation.y;
-    out.c = std::cos(yaw);
-    out.s = std::sin(yaw);
-    return true;
+    t = tf_buf->lookupTransform(target_frame, source_frame, stamp);
   } catch (const tf2::TransformException&) {
-    return false;
+    try {
+      t = tf_buf->lookupTransform(target_frame, source_frame, tf2::TimePointZero);
+    } catch (const tf2::TransformException&) {
+      return false;
+    }
   }
+  const auto& q = t.transform.rotation;
+  const double yaw = std::atan2(
+      2.0 * (q.w * q.z + q.x * q.y),
+      1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+  out.tx = t.transform.translation.x;
+  out.ty = t.transform.translation.y;
+  out.c = std::cos(yaw);
+  out.s = std::sin(yaw);
+  return true;
 }
 
 }  // namespace
@@ -62,16 +68,20 @@ void QubloxCostmapLayer::onInitialize() {
 
   declareParameter("enabled", rclcpp::ParameterValue(true));
   declareParameter("qublox_map_slice_topic", rclcpp::ParameterValue(slice_topic_));
+  declareParameter("nav2_costmap_global_frame", rclcpp::ParameterValue(nav2_costmap_global_frame_));
   declareParameter("max_obstacle_distance", rclcpp::ParameterValue(max_obstacle_distance_));
   declareParameter("inflation_distance", rclcpp::ParameterValue(inflation_distance_));
   declareParameter("cost_scaling_factor", rclcpp::ParameterValue(cost_scaling_factor_));
+  declareParameter("max_cost_value", rclcpp::ParameterValue(max_cost_value_));
   declareParameter("convert_to_binary_costmap", rclcpp::ParameterValue(convert_to_binary_costmap_));
 
   node->get_parameter(name_ + ".enabled", enabled_);
   node->get_parameter(name_ + ".qublox_map_slice_topic", slice_topic_);
+  node->get_parameter(name_ + ".nav2_costmap_global_frame", nav2_costmap_global_frame_);
   node->get_parameter(name_ + ".max_obstacle_distance", max_obstacle_distance_);
   node->get_parameter(name_ + ".inflation_distance", inflation_distance_);
   node->get_parameter(name_ + ".cost_scaling_factor", cost_scaling_factor_);
+  node->get_parameter(name_ + ".max_cost_value", max_cost_value_);
   node->get_parameter(name_ + ".convert_to_binary_costmap", convert_to_binary_costmap_);
 
   default_value_ = nav2_costmap_2d::NO_INFORMATION;
@@ -109,9 +119,12 @@ void QubloxCostmapLayer::updateBounds(
   const double sx1 = sx0 + static_cast<double>(latest_slice_->width) * latest_slice_->resolution;
   const double sy1 = sy0 + static_cast<double>(latest_slice_->height) * latest_slice_->resolution;
 
-  const std::string global_frame = layered_costmap_->getGlobalFrameID();
+  const std::string global_frame =
+      nav2_costmap_global_frame_.empty() ? layered_costmap_->getGlobalFrameID() : nav2_costmap_global_frame_;
   Rigid2D T_global_slice{};
-  if (lookup_rigid_2d(tf_, global_frame, latest_slice_->header.frame_id, T_global_slice)) {
+  if (lookup_rigid_2d(
+          tf_, global_frame, latest_slice_->header.frame_id,
+          rclcpp::Time(latest_slice_->header.stamp), T_global_slice)) {
     const double cx[4] = {sx0, sx1, sx0, sx1};
     const double cy[4] = {sy0, sy0, sy1, sy1};
     for (int k = 0; k < 4; ++k) {
@@ -160,9 +173,12 @@ void QubloxCostmapLayer::updateCosts(
   std::lock_guard<std::mutex> lock(slice_mutex_);
   if (!latest_slice_) return;
 
-  const std::string global_frame = layered_costmap_->getGlobalFrameID();
+  const std::string global_frame =
+      nav2_costmap_global_frame_.empty() ? layered_costmap_->getGlobalFrameID() : nav2_costmap_global_frame_;
   Rigid2D T_slice_global{};
-  if (!lookup_rigid_2d(tf_, latest_slice_->header.frame_id, global_frame, T_slice_global)) {
+  if (!lookup_rigid_2d(
+          tf_, latest_slice_->header.frame_id, global_frame,
+          rclcpp::Time(latest_slice_->header.stamp), T_slice_global)) {
     return;
   }
 
@@ -189,13 +205,15 @@ void QubloxCostmapLayer::updateCosts(
       if (dist <= 0.0f) {
         cost = nav2_costmap_2d::LETHAL_OBSTACLE;
       } else if (!convert_to_binary_costmap_ && dist < max_obstacle_distance_) {
-        if (dist <= inflation_distance_) {
-          const double factor = std::exp(-cost_scaling_factor_ * dist);
-          cost = static_cast<uint8_t>(std::clamp(
-              static_cast<int>(std::lround(
-                  static_cast<double>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE - 1) * factor)),
-              1,
-              static_cast<int>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE - 1)));
+        // Upstream nvblox_costmap_layer.cpp L204-209:
+        // inscribed inside inflation_distance, linear decay [inflation_distance, max_obstacle_distance].
+        if (dist < inflation_distance_) {
+          cost = nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE;
+        } else {
+          const double span = std::max(1e-6, max_obstacle_distance_ - inflation_distance_);
+          const double ratio = 1.0 - (static_cast<double>(dist) - inflation_distance_) / span;
+          const int max_c = std::clamp(max_cost_value_, 1, 252);
+          cost = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(ratio * max_c)), 1, max_c));
         }
       }
 

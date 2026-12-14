@@ -33,11 +33,12 @@ layout(push_constant) uniform PushConstants {
   uint max_blocks;
   float voxel_size;
   uint max_dist_sq_vox;
+  float unknown_value;
 } pc;
 
 const uint kDistMask     = 0x00FFFFFFu;
 const uint kFlagObserved = 1u << 24u;
-const float kUnknownDist = -1000.0;
+const uint kFlagInside   = 1u << 26u;
 
 uint lookup_block_slot(ivec3 bidx) {
   uint key = pack_block_key(bidx);
@@ -73,7 +74,7 @@ void main() {
   uint ly = uint(vy_world - by * 8);
 
   bool found = false;
-  uint best_sq = pc.max_dist_sq_vox;
+  float best_dist_m = sqrt(float(pc.max_dist_sq_vox)) * pc.voxel_size;
 
   int min_bz = floor_div8(pc.min_vz);
   int max_bz = floor_div8(pc.max_vz);
@@ -93,14 +94,17 @@ void main() {
       if ((raw_w & kFlagObserved) == 0u) {
         continue;
       }
-      uint dsq = raw_w & kDistMask;
-      if (!found || dsq < best_sq) {
-        best_sq = dsq;
+      uint dsq = min(raw_w & kDistMask, pc.max_dist_sq_vox);
+      float dm = sqrt(float(dsq)) * pc.voxel_size;
+      if ((raw_w & kFlagInside) != 0u) {
+        dm = -dm;
+      }
+      if (!found || dm < best_dist_m) {
+        best_dist_m = dm;
         found = true;
       }
     }
   }
 
-  slice_distances[gy * pc.width + gx] =
-      found ? (sqrt(float(best_sq)) * pc.voxel_size) : kUnknownDist;
+  slice_distances[gy * pc.width + gx] = found ? best_dist_m : pc.unknown_value;
 }

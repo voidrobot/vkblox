@@ -1,0 +1,82 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// Upstream nvblox tsdf_decay_integrator_impl.cuh L48-71 equivalent:
+// One workgroup per active block (256 threads x 2 voxels = 512 voxels).
+// Multiplies each TSDF voxel weight by decay_factor, clears voxels below threshold,
+// and marks block_decayed_flags[wg] = 1 when all 512 voxels are fully decayed.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer ActiveSlotsBuffer {
+  uint active_slots[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer TsdfChunkTable {
+  TsdfChunkRef chunks[128];
+} tsdf_chunks;
+
+layout(std430, set = 0, binding = 3) writeonly buffer DecayedFlagsBuffer {
+  uint block_decayed_flags[];
+};
+
+layout(push_constant) uniform PushConstants {
+  float decay_factor;
+  float weight_threshold;
+  uint current_frame_id;
+  uint exclude_frames;  // 0 = decay all blocks; >0 = skip blocks touched within last N frames
+} pc;
+
+shared uint s_any_alive;
+
+void decay_voxel(TsdfChunkRef chunk, uint voff) {
+  vec2 vox = chunk.voxels[voff];
+  if (vox.y <= 0.0) {
+    return;
+  }
+  float new_w = vox.y * pc.decay_factor;
+  if (new_w < pc.weight_threshold) {
+    chunk.voxels[voff] = vec2(0.0, 0.0);
+  } else {
+    chunk.voxels[voff] = vec2(vox.x, new_w);
+    atomicExchange(s_any_alive, 1u);
+  }
+}
+
+void main() {
+  uint lid = gl_LocalInvocationID.x;
+  uint slot = active_slots[gl_WorkGroupID.x];
+
+  // Upstream tsdf_decay_integrator exclude_last_view parity: protect recently observed blocks.
+  if (pc.exclude_frames > 0u) {
+    uint last_frame = uint(max(0, block_meta[slot].w));
+    if (pc.current_frame_id >= last_frame &&
+        (pc.current_frame_id - last_frame) <= pc.exclude_frames) {
+      if (lid == 0u) {
+        block_decayed_flags[gl_WorkGroupID.x] = 0u;
+      }
+      return;
+    }
+  }
+
+  if (lid == 0u) {
+    s_any_alive = 0u;
+  }
+  barrier();
+
+  TsdfChunkRef chunk = tsdf_chunks.chunks[chunk_index_of(slot)];
+  uint base = (slot & kChunkMask) << 9u;
+
+  decay_voxel(chunk, base + lid);
+  decay_voxel(chunk, base + lid + 256u);
+  barrier();
+
+  if (lid == 0u) {
+    block_decayed_flags[gl_WorkGroupID.x] = (s_any_alive == 0u) ? 1u : 0u;
+  }
+}

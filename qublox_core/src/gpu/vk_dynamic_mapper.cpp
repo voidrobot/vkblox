@@ -30,15 +30,15 @@ VulkanDynamicLayer::VulkanDynamicLayer(
   pipe_occ_integrate_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("integrators/occupancy_integrate.comp.spv"), 6, 20);
   pipe_occ_decay_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("integrators/occupancy_decay.comp.spv"), 2, 8);
+      vk::resolve_shader_path("integrators/occupancy_decay.comp.spv"), 2, 12);
   pipe_freespace_update_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("integrators/freespace_update.comp.spv"), 3, 24);
+      vk::resolve_shader_path("integrators/freespace_update.comp.spv"), 3, 32);
   pipe_esdf_init_combined_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_init_combined.comp.spv"), 5, 16);
   pipe_esdf_squash_2d_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_squash_2d.comp.spv"), 6, 48);
   pipe_esdf_edt_2d_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("esdf/esdf_edt_2d_pass.comp.spv"), 2, 24);
+      vk::resolve_shader_path("esdf/esdf_edt_2d_pass.comp.spv"), 2, 28);
 
   occ_pool_.init(ctx_, kVoxelsPerBlock * sizeof(float), capacity_blocks_);
   freespace_pool_.init(ctx_, kVoxelsPerBlock * 4u * sizeof(uint32_t), capacity_blocks_);
@@ -145,9 +145,11 @@ double VulkanDynamicLayer::decay_dynamic_occupancy(const VulkanTsdfMapper& mappe
   struct DecayPush {
     float occ_decay_lo;
     float free_decay_lo;
+    float decay_to_lo;
   } pc{
       prob_to_log_odds(config_.occupied_region_decay_probability),
       prob_to_log_odds(config_.free_region_decay_probability),
+      config_.occupancy_decay_to_free ? prob_to_log_odds(0.45f) : 0.0f,
   };
 
   return timing_ms(ctx_.dispatch_sync(
@@ -162,34 +164,49 @@ double VulkanDynamicLayer::update_freespace(
     const VulkanTsdfMapper& mapper,
     uint32_t current_time_ms,
     uint32_t dt_ms,
-    float min_tsdf_weight) {
+    float min_tsdf_weight,
+    bool visible_only) {
   sync_capacity(mapper.capacity_blocks());
-  const auto active_slots = mapper.collect_active_slots();
-  if (active_slots.empty()) {
-    return 0.0;
+  const vk::Buffer* slots_buf = &buf_linear_slots_;
+  uint32_t count = 0u;
+  if (visible_only) {
+    count = mapper.last_visible_count();
+    if (count == 0u) {
+      return 0.0;
+    }
+    slots_buf = &mapper.visible_slots_buffer();
+  } else {
+    const auto active_slots = mapper.collect_active_slots();
+    if (active_slots.empty()) {
+      return 0.0;
+    }
+    count = static_cast<uint32_t>(active_slots.size());
+    std::memcpy(buf_linear_slots_.mapped, active_slots.data(), count * sizeof(uint32_t));
   }
-  const uint32_t count = static_cast<uint32_t>(active_slots.size());
-  std::memcpy(buf_linear_slots_.mapped, active_slots.data(), count * sizeof(uint32_t));
 
   struct FsPush {
     uint32_t current_time_ms;
     uint32_t dt_ms;
     uint32_t min_dur_freespace_ms;
     uint32_t min_consec_occ_reset_ms;
+    uint32_t max_unobserved_keep_consec_ms;
     float max_tsdf_dist_occ_m;
     float min_tsdf_weight;
+    uint32_t check_neighborhood;
   } pc{
       current_time_ms,
       dt_ms,
       config_.min_duration_since_occupied_for_freespace_ms,
       config_.min_consecutive_occupancy_duration_for_reset_ms,
+      config_.max_unobserved_to_keep_consecutive_occupancy_ms,
       config_.max_tsdf_distance_for_occupancy_m,
       min_tsdf_weight,
+      config_.check_neighborhood ? 1u : 0u,
   };
 
   return timing_ms(ctx_.dispatch_sync(
       pipe_freespace_update_,
-      {&buf_linear_slots_, &mapper.tsdf_pool_buffer(), &freespace_pool_.chunk_ptrs_buffer()},
+      {slots_buf, &mapper.tsdf_pool_buffer(), &freespace_pool_.chunk_ptrs_buffer()},
       &pc,
       sizeof(pc),
       count));
@@ -251,7 +268,8 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
     const VulkanTsdfMapper& mapper,
     const cpu_ref::EsdfIntegratorConfig& esdf_config,
     Slice2DMode mode,
-    double* gpu_ms_out) {
+    double* gpu_ms_out,
+    float unknown_value) {
   sync_capacity(mapper.capacity_blocks());
   EsdfSlice2D slice{};
   slice.voxel_size = mapper.config().voxel_size_m;
@@ -317,11 +335,12 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
   struct EdtPush {
     uint32_t width, height, axis, max_dist_sq_vox, max_radius_vox;
     float voxel_size;
+    float unknown_value;
   } edt_x{
-      sq_pc.width, sq_pc.height, 0u, max_dist_sq_vox, max_radius_vox, slice.voxel_size
+      sq_pc.width, sq_pc.height, 0u, max_dist_sq_vox, max_radius_vox, slice.voxel_size, unknown_value
   };
   EdtPush edt_y{
-      sq_pc.width, sq_pc.height, 1u, max_dist_sq_vox, max_radius_vox, slice.voxel_size
+      sq_pc.width, sq_pc.height, 1u, max_dist_sq_vox, max_radius_vox, slice.voxel_size, unknown_value
   };
 
   std::vector<vk::VulkanContext::BatchDispatchItem> batch;
@@ -351,6 +370,33 @@ EsdfSlice2D VulkanDynamicLayer::compute_fast_slice_2d(
   slice.distances.resize(total_cells);
   std::memcpy(slice.distances.data(), buf_2d_tmp0_.mapped, total_cells * sizeof(float));
   return slice;
+}
+
+EsdfSlice2D VulkanDynamicLayer::merge_slices_elementwise_min(
+    const EsdfSlice2D& a, const EsdfSlice2D& b, float unknown_value) {
+  if (a.distances.empty()) return b;
+  if (b.distances.empty()) return a;
+  EsdfSlice2D out = a;
+  if (a.width == b.width && a.height == b.height &&
+      std::abs(a.min_x - b.min_x) < 1e-4f && std::abs(a.min_y - b.min_y) < 1e-4f) {
+    const size_t n = a.distances.size();
+    for (size_t i = 0; i < n; ++i) {
+      const float va = a.distances[i];
+      const float vb = b.distances[i];
+      const bool a_unk = !std::isfinite(va) || std::abs(va - unknown_value) < 1e-3f;
+      const bool b_unk = !std::isfinite(vb) || std::abs(vb - unknown_value) < 1e-3f;
+      if (a_unk && b_unk) {
+        out.distances[i] = unknown_value;
+      } else if (a_unk) {
+        out.distances[i] = vb;
+      } else if (b_unk) {
+        out.distances[i] = va;
+      } else {
+        out.distances[i] = std::min(va, vb);
+      }
+    }
+  }
+  return out;
 }
 
 size_t VulkanDynamicLayer::count_dynamic_occupied_voxels(const VulkanTsdfMapper& mapper) const {

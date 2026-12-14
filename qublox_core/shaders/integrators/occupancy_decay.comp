@@ -18,16 +18,18 @@ layout(std430, set = 0, binding = 1) readonly buffer OccChunkTable {
 layout(push_constant) uniform PushConstants {
   float occupied_decay_log_odds;  // negative (e.g. log_odds(0.4) = -0.4055)
   float free_decay_log_odds;      // positive (e.g. log_odds(0.55) = +0.2007)
+  float decay_to_log_odds;        // target log_odds (0.0 unknown or log_odds(0.45) free)
 } pc;
 
 void decay_voxel(uint slot, uint v_lin) {
   OccChunkRef occ_chunk = occ_chunks.chunks[chunk_index_of(slot)];
   uint vox_off = chunk_voxel_offset(slot, v_lin);
   float lo = occ_chunk.log_odds[vox_off];
-  if (lo > 0.0) {
-    lo = max(0.0, lo + pc.occupied_decay_log_odds);
-  } else if (lo < 0.0) {
-    lo = min(0.0, lo + pc.free_decay_log_odds);
+  // Upstream occupancy_decay_integrator_impl.cuh L42-46: decay toward decay_to_log_odds.
+  if (lo > pc.decay_to_log_odds) {
+    lo = max(pc.decay_to_log_odds, lo + pc.occupied_decay_log_odds);
+  } else if (lo < pc.decay_to_log_odds) {
+    lo = min(pc.decay_to_log_odds, lo + pc.free_decay_log_odds);
   }
   occ_chunk.log_odds[vox_off] = lo;
 }

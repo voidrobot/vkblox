@@ -29,9 +29,11 @@ class QubloxCostmapLayer : public nav2_costmap_2d::CostmapLayer {
   bool lookup_slice_distance(double wx, double wy, float& dist_out) const;
 
   std::string slice_topic_ = "/qublox_node/combined_map_slice";
+  std::string nav2_costmap_global_frame_ = "";
   double max_obstacle_distance_ = 1.0;
   double inflation_distance_ = 0.5;
   double cost_scaling_factor_ = 5.0;
+  int max_cost_value_ = 252;
   bool convert_to_binary_costmap_ = true;
 
   rclcpp::Subscription<qublox_msgs::msg::DistanceMapSlice>::SharedPtr sub_slice_;

@@ -81,6 +81,11 @@ void main() {
 
   bool any_observed = false;
   bool any_site = false;
+  bool any_inside = false;
+  float min_tsdf = 1e9;
+  bool has_static_non_hc = false;
+  float max_dlo = -1e9;
+  bool has_dyn_obs = false;
 
   for (int bz = min_bz; bz <= max_bz; ++bz) {
     uint slot = lookup_block_slot(ivec3(bx, by, bz));
@@ -99,37 +104,54 @@ void main() {
       uint voff = base + linear_voxel_index(lx, ly, uint(lz));
       if (pc.mode == 2u) {
         float dlo = dyn_chunk.log_odds[voff];
-        if (abs(dlo) > 1e-6) {
+        if (abs(dlo) > 1e-4) {
           any_observed = true;
-        }
-        if (dlo > 1e-6) {
-          any_site = true;
+          has_dyn_obs = true;
+          max_dlo = max(max_dlo, dlo);
         }
       } else {
         vec2 tv = tsdf_chunk.voxels[voff];
         bool static_obs = (tv.y >= pc.min_tsdf_weight);
-        bool dyn_occ = (pc.mode == 1u) && (dyn_chunk.log_odds[voff] > 0.0);
+        float dlo = dyn_chunk.log_odds[voff];
+        bool dyn_occ = (pc.mode == 1u) && (dlo > 0.0);
 
         if (static_obs || dyn_occ) {
           any_observed = true;
         }
-
         if (dyn_occ) {
-          any_site = true;
-        } else if (static_obs && tv.x <= 0.0 && abs(tv.x) <= pc.max_site_distance_m) {
+          has_dyn_obs = true;
+          max_dlo = max(max_dlo, dlo);
+        }
+        if (static_obs) {
           bool hc_free = (pc.mode == 1u) &&
                          (fs_chunk.voxels[voff].w != 0u && fs_chunk.voxels[voff].z != 0u);
           if (!hc_free) {
-            any_site = true;
+            has_static_non_hc = true;
+            min_tsdf = min(min_tsdf, tv.x);
           }
         }
       }
     }
   }
 
+  // Upstream esdf_integrator.cu L124-146: evaluate inside/site on Z-column extremum.
+  if (has_dyn_obs && max_dlo > 0.0) {
+    any_inside = true;
+    any_site = true;
+  }
+  if (has_static_non_hc && min_tsdf <= 0.0) {
+    any_inside = true;
+    if (abs(min_tsdf) <= pc.max_site_distance_m) {
+      any_site = true;
+    }
+  }
+
   uint out_val = (any_site ? 0u : pc.max_dist_sq_vox) & 0x00FFFFFFu;
   if (any_observed) {
     out_val |= kFlagObserved;
+  }
+  if (any_inside) {
+    out_val |= (1u << 26u);  // kFlagInside
   }
   grid_2d[gy * pc.width + gx] = out_val;
 }

@@ -97,6 +97,12 @@ VulkanTsdfMapper::VulkanTsdfMapper(
       vk::resolve_shader_path("integrators/color_integrate.comp.spv"), 8, 0);
   pipe_block_decay_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("hash/block_decay.comp.spv"), 7, 32);
+  pipe_tsdf_decay_ = ctx_.create_compute_pipeline(
+      vk::resolve_shader_path("integrators/tsdf_decay.comp.spv"), 4, 16);
+  pipe_raycast_alloc_lidar_ = ctx_.create_compute_pipeline(
+      vk::resolve_shader_path("integrators/raycast_alloc_lidar.comp.spv"), 8, 0);
+  pipe_tsdf_integrate_lidar_ = ctx_.create_compute_pipeline(
+      vk::resolve_shader_path("integrators/tsdf_integrate_lidar.comp.spv"), 5, 0);
   pipe_hash_rehash_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("hash/hash_rehash.comp.spv"), 5, 2 * sizeof(uint32_t));
 
@@ -152,6 +158,9 @@ VulkanTsdfMapper::~VulkanTsdfMapper() {
   ctx_.destroy_buffer(buf_depth_);
 
   ctx_.destroy_compute_pipeline(pipe_hash_rehash_);
+  ctx_.destroy_compute_pipeline(pipe_tsdf_integrate_lidar_);
+  ctx_.destroy_compute_pipeline(pipe_raycast_alloc_lidar_);
+  ctx_.destroy_compute_pipeline(pipe_tsdf_decay_);
   ctx_.destroy_compute_pipeline(pipe_block_decay_);
   ctx_.destroy_compute_pipeline(pipe_color_integrate_);
   ctx_.destroy_compute_pipeline(pipe_tsdf_integrate_);
@@ -165,7 +174,9 @@ VulkanTsdfMapper::~VulkanTsdfMapper() {
 void VulkanTsdfMapper::reset() {
   frame_id_ = 0u;
   last_visible_count_ = 0u;
+  has_last_depth_pose_ = false;
   last_evicted_slots_.clear();
+  cleared_block_indices_.clear();
   std::fill(mesh_dirty_flags_.begin(), mesh_dirty_flags_.end(), 0u);
 
   auto* keys = static_cast<uint32_t*>(buf_hash_keys_.mapped);
@@ -310,6 +321,47 @@ void VulkanTsdfMapper::upload_frame_params(
   fp.map_params[1] = capacity_blocks_;
   fp.map_params[2] = static_cast<uint32_t>(config_.integrator.weighting_type);
   fp.map_params[3] = has_mask ? 1u : 0u;
+
+  std::memcpy(buf_frame_params_.mapped, &fp, sizeof(fp));
+}
+
+void VulkanTsdfMapper::upload_lidar_frame_params(
+    const Lidar& lidar, const Transform& T_L_C, float max_integration_distance_m) const {
+  const Transform T_C_L = T_L_C.inverse();
+  FrameParamsGpu fp{};
+
+  fp.t_l_c_row0[0] = T_L_C.R.m[0][0]; fp.t_l_c_row0[1] = T_L_C.R.m[0][1]; fp.t_l_c_row0[2] = T_L_C.R.m[0][2]; fp.t_l_c_row0[3] = T_L_C.t.x;
+  fp.t_l_c_row1[0] = T_L_C.R.m[1][0]; fp.t_l_c_row1[1] = T_L_C.R.m[1][1]; fp.t_l_c_row1[2] = T_L_C.R.m[1][2]; fp.t_l_c_row1[3] = T_L_C.t.y;
+  fp.t_l_c_row2[0] = T_L_C.R.m[2][0]; fp.t_l_c_row2[1] = T_L_C.R.m[2][1]; fp.t_l_c_row2[2] = T_L_C.R.m[2][2]; fp.t_l_c_row2[3] = T_L_C.t.z;
+
+  fp.t_c_l_row0[0] = T_C_L.R.m[0][0]; fp.t_c_l_row0[1] = T_C_L.R.m[0][1]; fp.t_c_l_row0[2] = T_C_L.R.m[0][2]; fp.t_c_l_row0[3] = T_C_L.t.x;
+  fp.t_c_l_row1[0] = T_C_L.R.m[1][0]; fp.t_c_l_row1[1] = T_C_L.R.m[1][1]; fp.t_c_l_row1[2] = T_C_L.R.m[1][2]; fp.t_c_l_row1[3] = T_C_L.t.y;
+  fp.t_c_l_row2[0] = T_C_L.R.m[2][0]; fp.t_c_l_row2[1] = T_C_L.R.m[2][1]; fp.t_c_l_row2[2] = T_C_L.R.m[2][2]; fp.t_c_l_row2[3] = T_C_L.t.z;
+
+  fp.intrinsics[0] = lidar.start_azimuth_angle_rad();
+  fp.intrinsics[1] = lidar.rads_per_pixel_azimuth();
+  fp.intrinsics[2] = lidar.start_polar_angle_rad();
+  fp.intrinsics[3] = lidar.rads_per_pixel_elevation();
+
+  fp.img_info[0] = static_cast<uint32_t>(lidar.num_azimuth_divisions);
+  fp.img_info[1] = static_cast<uint32_t>(lidar.num_elevation_divisions);
+  fp.img_info[2] = 1u;
+  fp.img_info[3] = frame_id_;
+
+  fp.integ_params[0] = config_.voxel_size_m;
+  fp.integ_params[1] = config_.integrator.truncation_distance_vox * config_.voxel_size_m;
+  fp.integ_params[2] = lidar.min_valid_range_m;
+  fp.integ_params[3] = max_integration_distance_m;
+
+  fp.integ_params2[0] = config_.integrator.max_weight;
+  fp.integ_params2[1] = config_.integrator.invalid_depth_decay_factor;
+  fp.integ_params2[2] = config_.integrator.color_measurement_weight;
+  fp.integ_params2[3] = 0.0f;
+
+  fp.map_params[0] = hash_capacity_ - 1u;
+  fp.map_params[1] = capacity_blocks_;
+  fp.map_params[2] = static_cast<uint32_t>(config_.integrator.weighting_type);
+  fp.map_params[3] = 0u;
 
   std::memcpy(buf_frame_params_.mapped, &fp, sizeof(fp));
 }
@@ -586,6 +638,8 @@ IntegrateStats VulkanTsdfMapper::integrate_depth(
       mesh_dirty_flags_[s] = 1u;
     }
   }
+  last_depth_pose_ = T_L_C;
+  has_last_depth_pose_ = true;
   return stats;
 }
 
@@ -595,7 +649,7 @@ double VulkanTsdfMapper::integrate_color(
     const Camera& camera,
     const Transform& T_L_C,
     const MaskImage* dynamic_mask) {
-  if (last_visible_count_ == 0u || color.empty()) {
+  if (color.empty()) {
     return 0.0;
   }
   if (static_cast<uint32_t>(color.width) > config_.max_image_width ||
@@ -605,11 +659,59 @@ double VulkanTsdfMapper::integrate_color(
     throw std::runtime_error("Input color/depth image exceeds configured max_image dimensions.");
   }
   const bool has_mask = (dynamic_mask != nullptr && !dynamic_mask->empty());
-  upload_frame_params(camera, T_L_C, has_mask);
-  std::memcpy(buf_color_.mapped, color.data.data(), color.data.size() * sizeof(uint32_t));
-  if (!depth.data.empty()) {
+  const bool pose_changed =
+      !has_last_depth_pose_ ||
+      std::abs(T_L_C.t.x - last_depth_pose_.t.x) > 1e-3f ||
+      std::abs(T_L_C.t.y - last_depth_pose_.t.y) > 1e-3f ||
+      std::abs(T_L_C.t.z - last_depth_pose_.t.z) > 1e-3f;
+
+  if (pose_changed && !depth.empty()) {
+    // Recompute visible blocks for the color camera pose when it differs from the last depth pose.
+    ++frame_id_;
+    upload_frame_params(camera, T_L_C, has_mask);
     std::memcpy(buf_depth_.mapped, depth.data.data(), depth.data.size() * sizeof(float));
+    const uint32_t stride =
+        static_cast<uint32_t>(std::max(1, config_.integrator.raycast_subsampling_factor));
+    const uint32_t ray_w = (static_cast<uint32_t>(depth.width) + stride - 1u) / stride +
+                           ((static_cast<uint32_t>(depth.width) > 1u &&
+                             ((static_cast<uint32_t>(depth.width) - 1u) % stride != 0u)) ? 1u : 0u);
+    const uint32_t ray_h = (static_cast<uint32_t>(depth.height) + stride - 1u) / stride +
+                           ((static_cast<uint32_t>(depth.height) > 1u &&
+                             ((static_cast<uint32_t>(depth.height) - 1u) % stride != 0u)) ? 1u : 0u);
+    ctx_.dispatch_sync(
+        pipe_raycast_alloc_,
+        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+         &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
+        nullptr, 0u, (ray_w + 15u) / 16u, (ray_h + 15u) / 16u, 1u);
+    const auto* alloc_state = static_cast<const AllocStateGpu*>(buf_alloc_state_.mapped);
+    const uint32_t allocated = std::min(alloc_state->allocated_blocks, capacity_blocks_);
+    if (allocated > 0u) {
+      std::memset(buf_visible_flags_.mapped, 0, static_cast<size_t>(allocated) * sizeof(uint32_t));
+      const uint32_t mark_pc[3] = {hash_capacity_, frame_id_, capacity_blocks_};
+      ctx_.dispatch_sync(
+          pipe_mark_visible_,
+          {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+           &buf_visible_flags_, &buf_block_meta_},
+          mark_pc, sizeof(mark_pc), (hash_capacity_ + 255u) / 256u);
+      const uint32_t vis_cnt =
+          gpu_exclusive_prefix_sum(buf_visible_flags_, buf_visible_offsets_, allocated);
+      ctx_.dispatch_sync(
+          pipe_compact_,
+          {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
+          &allocated, sizeof(allocated), (allocated + 255u) / 256u);
+      last_visible_count_ = vis_cnt;
+    }
+  } else {
+    upload_frame_params(camera, T_L_C, has_mask);
+    if (!depth.data.empty()) {
+      std::memcpy(buf_depth_.mapped, depth.data.data(), depth.data.size() * sizeof(float));
+    }
   }
+
+  if (last_visible_count_ == 0u) {
+    return 0.0;
+  }
+  std::memcpy(buf_color_.mapped, color.data.data(), color.data.size() * sizeof(uint32_t));
   if (has_mask) {
     upload_mask(dynamic_mask, color.width, color.height);
   }
@@ -669,10 +771,219 @@ uint32_t VulkanTsdfMapper::decay_blocks(
       if (s < capacity_blocks_) {
         mesh_dirty_flags_[s] = 0u;
         last_evicted_slots_.push_back(s);
+        cleared_block_indices_.push_back(block_index_for_slot(s));
       }
     }
   }
   return evicted;
+}
+
+uint32_t VulkanTsdfMapper::decay_tsdf(
+    float decay_factor,
+    float weight_threshold,
+    bool deallocate_decayed_blocks,
+    uint32_t exclude_frames) {
+  last_evicted_slots_.clear();
+  const auto active_slots = collect_active_slots();
+  if (active_slots.empty()) {
+    return 0u;
+  }
+  const uint32_t count = static_cast<uint32_t>(active_slots.size());
+  // Reuse buf_visible_slots_ and buf_visible_flags_ (both sized to capacity_blocks_).
+  std::memcpy(buf_visible_slots_.mapped, active_slots.data(), count * sizeof(uint32_t));
+
+  struct TsdfDecayPush {
+    float decay_factor;
+    float weight_threshold;
+    uint32_t current_frame_id;
+    uint32_t exclude_frames;
+  } pc{decay_factor, weight_threshold, frame_id_, exclude_frames};
+
+  ctx_.dispatch_sync(
+      pipe_tsdf_decay_,
+      {&buf_visible_slots_, &buf_block_meta_, &tsdf_pool_.chunk_ptrs_buffer(), &buf_visible_flags_},
+      &pc,
+      sizeof(pc),
+      count);
+
+  if (!deallocate_decayed_blocks) {
+    return 0u;
+  }
+
+  const auto* flags = static_cast<const uint32_t*>(buf_visible_flags_.mapped);
+  auto* keys = static_cast<uint32_t*>(buf_hash_keys_.mapped);
+  auto* vals = static_cast<uint32_t*>(buf_hash_values_.mapped);
+  auto* alloc_state = static_cast<AllocStateGpu*>(buf_alloc_state_.mapped);
+  auto* free_arr = static_cast<uint32_t*>(buf_free_slots_.mapped);
+
+  uint32_t evicted = 0u;
+  const uint32_t mask = hash_capacity_ - 1u;
+  for (uint32_t i = 0u; i < count; ++i) {
+    if (flags[i] == 0u) {
+      continue;
+    }
+    const uint32_t slot = active_slots[i];
+    const Index3D bidx = block_index_for_slot(slot);
+
+    // Pack key matching block_common.glsl pack_block_key().
+    if (bidx.x >= -512 && bidx.x <= 511 && bidx.y >= -512 && bidx.y <= 511 &&
+        bidx.z >= -512 && bidx.z <= 511) {
+      const uint32_t key =
+          (static_cast<uint32_t>(bidx.x + 512) & 0x3FFu) |
+          ((static_cast<uint32_t>(bidx.y + 512) & 0x3FFu) << 10u) |
+          ((static_cast<uint32_t>(bidx.z + 512) & 0x3FFu) << 20u);
+      uint32_t h = key;
+      h ^= h >> 16u;
+      h *= 0x7feb352du;
+      h ^= h >> 15u;
+      h *= 0x846ca68bu;
+      h ^= h >> 16u;
+      uint32_t idx = h & mask;
+      for (uint32_t p = 0u; p < 128u; ++p) {
+        if (keys[idx] == key) {
+          keys[idx] = kTombstoneKey;
+          vals[idx] = kInvalidSlot;
+          break;
+        }
+        if (keys[idx] == kEmptyKey) {
+          break;
+        }
+        idx = (idx + 1u) & mask;
+      }
+    }
+
+    color_pool_.zero_slot(slot);
+    if (slot < capacity_blocks_) {
+      mesh_dirty_flags_[slot] = 0u;
+    }
+    if (alloc_state->free_count < capacity_blocks_) {
+      free_arr[alloc_state->free_count++] = slot;
+    }
+    ++alloc_state->evicted_count;
+    last_evicted_slots_.push_back(slot);
+    cleared_block_indices_.push_back(bidx);
+    ++evicted;
+  }
+  return evicted;
+}
+
+std::vector<Index3D> VulkanTsdfMapper::consume_cleared_block_indices() {
+  std::vector<Index3D> out;
+  out.swap(cleared_block_indices_);
+  return out;
+}
+
+IntegrateStats VulkanTsdfMapper::integrate_lidar(
+    const DepthImage& range_image,
+    const Lidar& lidar,
+    const Transform& T_L_C,
+    float max_integration_distance_m) {
+  IntegrateStats stats{};
+  if (range_image.empty()) {
+    return stats;
+  }
+  const VkDeviceSize req_pixels =
+      static_cast<VkDeviceSize>(range_image.width) * static_cast<VkDeviceSize>(range_image.height);
+  const VkDeviceSize max_pixels =
+      static_cast<VkDeviceSize>(config_.max_image_width) * config_.max_image_height;
+  if (req_pixels > max_pixels) {
+    throw std::runtime_error("LiDAR range image exceeds configured max_image pixel capacity.");
+  }
+
+  ++frame_id_;
+  stats.frame_id = frame_id_;
+
+  auto* alloc_state_mut = static_cast<AllocStateGpu*>(buf_alloc_state_.mapped);
+  const uint32_t in_use = (alloc_state_mut->allocated_blocks > alloc_state_mut->free_count)
+                              ? (alloc_state_mut->allocated_blocks - alloc_state_mut->free_count)
+                              : 0u;
+  if (in_use >= (capacity_blocks_ * 3u) / 4u && capacity_blocks_ < hard_max_blocks_) {
+    grow_capacity(capacity_blocks_ + vk::kBlocksPerChunk);
+  }
+
+  upload_lidar_frame_params(lidar, T_L_C, max_integration_distance_m);
+  std::memcpy(buf_depth_.mapped, range_image.data.data(), range_image.data.size() * sizeof(float));
+
+  double raycast_ms = 0.0;
+  for (uint32_t attempt = 0u; attempt < 5u; ++attempt) {
+    const uint32_t ovf_before = alloc_state_mut->overflow_count;
+    const auto t_ray = ctx_.dispatch_sync(
+        pipe_raycast_alloc_lidar_,
+        {&buf_depth_, &buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+         &buf_block_meta_, &buf_alloc_state_, &buf_free_slots_, &buf_frame_params_},
+        nullptr,
+        0u,
+        (static_cast<uint32_t>(range_image.width) + 15u) / 16u,
+        (static_cast<uint32_t>(range_image.height) + 15u) / 16u,
+        1u);
+    raycast_ms += (t_ray.gpu_ms >= 0.0) ? t_ray.gpu_ms : t_ray.host_ms;
+    if (alloc_state_mut->overflow_count == ovf_before) {
+      break;
+    }
+    bool expanded = false;
+    if (alloc_state_mut->free_count == 0u &&
+        alloc_state_mut->allocated_blocks >= capacity_blocks_ &&
+        capacity_blocks_ < hard_max_blocks_) {
+      expanded = grow_capacity(capacity_blocks_ + vk::kBlocksPerChunk);
+    }
+    if (!expanded && hash_capacity_ < kMaxHashCapacity) {
+      expanded = rehash_table(hash_capacity_ * 2u);
+    }
+    if (!expanded) {
+      break;
+    }
+    alloc_state_mut->overflow_count = ovf_before;
+    upload_lidar_frame_params(lidar, T_L_C, max_integration_distance_m);
+  }
+  stats.raycast_ms = raycast_ms;
+
+  const uint32_t allocated = std::min(alloc_state_mut->allocated_blocks, capacity_blocks_);
+  stats.allocated_blocks = allocated;
+  stats.free_blocks = alloc_state_mut->free_count;
+  stats.overflow_count = alloc_state_mut->overflow_count;
+  if (allocated == 0u) {
+    last_visible_count_ = 0u;
+    return stats;
+  }
+
+  // Compact visible blocks touched on this frame_id_.
+  std::memset(buf_visible_flags_.mapped, 0, static_cast<size_t>(allocated) * sizeof(uint32_t));
+  const uint32_t mark_pc[3] = {hash_capacity_, frame_id_, capacity_blocks_};
+  const auto t_mark = ctx_.dispatch_sync(
+      pipe_mark_visible_,
+      {&buf_hash_keys_, &buf_hash_values_, &buf_hash_touched_,
+       &buf_visible_flags_, &buf_block_meta_},
+      mark_pc, sizeof(mark_pc), (hash_capacity_ + 255u) / 256u);
+  const uint32_t visible_count =
+      gpu_exclusive_prefix_sum(buf_visible_flags_, buf_visible_offsets_, allocated);
+  const uint32_t num_groups = (allocated + 255u) / 256u;
+  const auto t_comp = ctx_.dispatch_sync(
+      pipe_compact_,
+      {&buf_visible_flags_, &buf_visible_offsets_, &buf_visible_slots_},
+      &allocated, sizeof(allocated), num_groups);
+  stats.compact_ms = ((t_mark.gpu_ms >= 0.0) ? t_mark.gpu_ms : t_mark.host_ms) +
+                     ((t_comp.gpu_ms >= 0.0) ? t_comp.gpu_ms : t_comp.host_ms);
+  last_visible_count_ = visible_count;
+  stats.visible_blocks = visible_count;
+  if (visible_count == 0u) {
+    return stats;
+  }
+
+  const auto t_tsdf = ctx_.dispatch_sync(
+      pipe_tsdf_integrate_lidar_,
+      {&buf_depth_, &buf_visible_slots_, &buf_block_meta_,
+       &tsdf_pool_.chunk_ptrs_buffer(), &buf_frame_params_},
+      nullptr, 0u, visible_count);
+  stats.tsdf_ms = (t_tsdf.gpu_ms >= 0.0) ? t_tsdf.gpu_ms : t_tsdf.host_ms;
+
+  const auto* vis = static_cast<const uint32_t*>(buf_visible_slots_.mapped);
+  for (uint32_t i = 0u; i < visible_count; ++i) {
+    const uint32_t s = vis[i];
+    if (s < capacity_blocks_) {
+      mesh_dirty_flags_[s] = 1u;
+    }
+  }
+  return stats;
 }
 
 uint32_t VulkanTsdfMapper::active_block_count() const {

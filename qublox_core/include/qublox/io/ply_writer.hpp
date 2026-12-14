@@ -10,11 +10,14 @@
 namespace qublox::io {
 
 struct TriangleMesh {
-  std::vector<Vec3f> vertices;  // 3 vertices per triangle (flat non-indexed)
+  std::vector<Vec3f> vertices;  // 3*T if indices is empty, or welded unique vertices if indices is populated
   std::vector<Vec3f> normals;
   std::vector<uint32_t> rgba_colors;
+  std::vector<uint32_t> indices;  // Optional indexed triangle list (3 indices per triangle)
 
-  size_t num_triangles() const { return vertices.size() / 3u; }
+  size_t num_triangles() const {
+    return indices.empty() ? (vertices.size() / 3u) : (indices.size() / 3u);
+  }
 };
 
 // Writes surface voxels (weight >= min_weight && |distance| <= max_abs_distance_m)

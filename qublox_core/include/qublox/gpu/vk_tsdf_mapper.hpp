@@ -5,6 +5,7 @@
 #include "qublox/map/layer.hpp"
 #include "qublox/sensors/camera.hpp"
 #include "qublox/sensors/image.hpp"
+#include "qublox/sensors/lidar.hpp"
 #include "qublox/vulkan/paged_slab_pool.hpp"
 #include "qublox/vulkan/vk_context.hpp"
 
@@ -53,6 +54,13 @@ class VulkanTsdfMapper {
       const Transform& T_L_C,
       const MaskImage* dynamic_mask = nullptr);
 
+  // Spherical 3D LiDAR range-image TSDF integration (upstream nvblox LiDARProjectiveIntegrator).
+  IntegrateStats integrate_lidar(
+      const DepthImage& range_image,
+      const Lidar& lidar,
+      const Transform& T_L_C,
+      float max_integration_distance_m = 10.0f);
+
   double integrate_color(
       const ColorImage& color,
       const DepthImage& depth,
@@ -66,6 +74,19 @@ class VulkanTsdfMapper {
       const Vec3f& robot_pos_m,
       float decay_radius_m,
       uint32_t max_age_frames);
+
+  // Upstream tsdf_decay_integrator equivalent: multiplies active TSDF voxel weights
+  // by decay_factor, clears voxels below weight_threshold, and deallocates fully decayed blocks.
+  // exclude_frames > 0 protects blocks touched within the last N frames (upstream exclude_last_view).
+  uint32_t decay_tsdf(
+      float decay_factor = 0.95f,
+      float weight_threshold = 1e-3f,
+      bool deallocate_decayed_blocks = true,
+      uint32_t exclude_frames = 10u);
+
+  // Returns Index3D of blocks cleared by decay_blocks() / decay_tsdf() since last call
+  // (upstream static_mapper->getClearedBlocks equivalent for RViz mesh removal).
+  std::vector<Index3D> consume_cleared_block_indices();
 
   // Runs GPU exclusive prefix sum on in_flags[0..count-1] -> out_offsets[0..count-1]
   // and returns total sum. Supports count <= 65536.
@@ -111,9 +132,14 @@ class VulkanTsdfMapper {
       const Camera& camera,
       const Transform& T_L_C,
       bool has_mask) const;
+  void upload_lidar_frame_params(
+      const Lidar& lidar,
+      const Transform& T_L_C,
+      float max_integration_distance_m) const;
   void upload_mask(const MaskImage* mask, int width, int height) const;
   bool grow_capacity(uint32_t target_blocks);
   bool rehash_table(uint32_t new_hash_capacity);
+  uint32_t compact_visible_blocks(uint32_t allocated, double& compact_ms);
 
   const vk::VulkanContext& ctx_;
   VulkanTsdfMapperConfig config_;
@@ -123,8 +149,11 @@ class VulkanTsdfMapper {
   uint32_t rehash_count_ = 0u;
   uint32_t frame_id_ = 0u;
   uint32_t last_visible_count_ = 0u;
+  Transform last_depth_pose_ = Transform::identity();
+  bool has_last_depth_pose_ = false;
   std::vector<uint8_t> mesh_dirty_flags_;
   std::vector<uint32_t> last_evicted_slots_;
+  std::vector<Index3D> cleared_block_indices_;
 
   // Compute pipelines
   vk::ComputePipeline pipe_prefix_block_{};
@@ -135,6 +164,9 @@ class VulkanTsdfMapper {
   vk::ComputePipeline pipe_tsdf_integrate_{};
   vk::ComputePipeline pipe_color_integrate_{};
   vk::ComputePipeline pipe_block_decay_{};
+  vk::ComputePipeline pipe_tsdf_decay_{};
+  vk::ComputePipeline pipe_raycast_alloc_lidar_{};
+  vk::ComputePipeline pipe_tsdf_integrate_lidar_{};
   vk::ComputePipeline pipe_hash_rehash_{};
 
   // Pre-allocated UMA storage buffers (dynamically grown when capacity increases)

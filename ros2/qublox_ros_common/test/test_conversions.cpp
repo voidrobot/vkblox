@@ -226,4 +226,69 @@ TEST(QubloxConversions, MeshBlockSingleAndMarkerAndSlice) {
   EXPECT_NEAR(marker.colors[0].a, 204.0f / 255.0f, 1e-4f);
 }
 
+TEST(QubloxConversions, BinaryOccupancyPointCloudAndVoxelBlocks) {
+  std_msgs::msg::Header hdr{};
+  hdr.frame_id = "odom";
+
+  // 1. Binary OccupancyGrid + origin.z == 0.0 + Optimistic unknown_value (+1000.0)
+  qublox::EsdfSlice2D slice{};
+  slice.min_x = 0.0f;
+  slice.min_y = 0.0f;
+  slice.voxel_size = 0.05f;
+  slice.width = 4;
+  slice.height = 1;
+  slice.distances = {-0.05f, 0.0f, 0.25f, qublox::kEsdfUnknownDistanceOptimistic};
+  const auto grid = qublox::ros::slice_to_occupancy_grid(
+      slice, hdr, 0.25f, 1.0f, qublox::kEsdfUnknownDistanceOptimistic);
+  ASSERT_EQ(grid.data.size(), 4u);
+  EXPECT_DOUBLE_EQ(grid.info.origin.position.z, 0.0);
+  EXPECT_EQ(grid.data[0], 100);
+  EXPECT_EQ(grid.data[1], 100);
+  EXPECT_EQ(grid.data[2], 0);
+  EXPECT_EQ(grid.data[3], -1);
+
+  // 2. pointcloud2_to_xyz skips NaN and parses valid FLOAT32 XYZ
+  sensor_msgs::msg::PointCloud2 pc{};
+  pc.width = 2;
+  pc.height = 1;
+  pc.point_step = 12;
+  pc.row_step = 24;
+  const char* names[3] = {"x", "y", "z"};
+  pc.fields.resize(3);
+  for (uint32_t i = 0; i < 3; ++i) {
+    pc.fields[i].name = names[i];
+    pc.fields[i].offset = i * 4u;
+    pc.fields[i].datatype = sensor_msgs::msg::PointField::FLOAT32;
+    pc.fields[i].count = 1;
+  }
+  const float raw[6] = {1.5f, -2.0f, 0.5f, std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+  pc.data.resize(sizeof(raw));
+  std::memcpy(pc.data.data(), raw, sizeof(raw));
+  std::vector<qublox::Vec3f> pts;
+  ASSERT_TRUE(qublox::ros::pointcloud2_to_xyz(pc, pts));
+  ASSERT_EQ(pts.size(), 1u);
+  EXPECT_FLOAT_EQ(pts[0].x, 1.5f);
+  EXPECT_FLOAT_EQ(pts[0].y, -2.0f);
+  EXPECT_FLOAT_EQ(pts[0].z, 0.5f);
+
+  // 3. dynamic_voxels_to_layer groups points by 0.4m block Index3D and sets layer_type == 2
+  const std::vector<qublox::Vec3f> dyn_pts = {{0.1f, 0.1f, 0.1f}, {0.2f, 0.2f, 0.2f}, {1.0f, 0.1f, 0.1f}};
+  const auto layer = qublox::ros::dynamic_voxels_to_layer(dyn_pts, 0.05f, 0.4f, hdr);
+  EXPECT_EQ(layer.layer_type, 2);
+  EXPECT_EQ(layer.block_indices.size(), 2u);
+  EXPECT_EQ(layer.blocks.size(), 2u);
+
+  // 4. Welded TriangleMesh indices preserved in MeshBlock::triangles
+  qublox::io::TriangleMesh welded{};
+  welded.vertices = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}};
+  welded.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+  welded.rgba_colors = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+  welded.indices = {0, 1, 2, 1, 3, 2};
+  const auto wmsg = qublox::ros::mesh_to_ros(welded, hdr, 0.4f);
+  ASSERT_EQ(wmsg.blocks.size(), 1u);
+  EXPECT_EQ(wmsg.blocks[0].vertices.size(), 4u);
+  ASSERT_EQ(wmsg.blocks[0].triangles.size(), 6u);
+  EXPECT_EQ(wmsg.blocks[0].triangles[4], 3);
+}
+
 }  // namespace

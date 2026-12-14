@@ -1,0 +1,225 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/block_common.glsl"
+
+// 3D LiDAR spherical range-image DDA raycast block allocator (upstream nvblox::Lidar parity).
+// FrameParamsBuffer.intrinsics packs:
+//   x = start_azimuth_rad, y = rads_per_pixel_azimuth,
+//   z = start_polar_rad,   w = rads_per_pixel_elevation
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer DepthBuffer {
+  float depth_data[];
+};
+
+layout(std430, set = 0, binding = 1) coherent buffer HashKeysBuffer {
+  uint hash_keys[];
+};
+
+layout(std430, set = 0, binding = 2) buffer HashValuesBuffer {
+  uint hash_values[];
+};
+
+layout(std430, set = 0, binding = 3) buffer HashTouchedBuffer {
+  uint hash_touched[];
+};
+
+layout(std430, set = 0, binding = 4) buffer BlockMetaBuffer {
+  ivec4 block_meta[];
+};
+
+layout(std430, set = 0, binding = 5) buffer AllocStateBuffer {
+  uint allocated_blocks;
+  uint overflow_count;
+  uint free_count;
+  uint pad0;
+} alloc_state;
+
+layout(std430, set = 0, binding = 6) buffer FreeSlotsBuffer {
+  uint free_slots[];
+};
+
+layout(std430, set = 0, binding = 7) readonly buffer FrameParamsBuffer {
+  vec4 t_l_c_row0;
+  vec4 t_l_c_row1;
+  vec4 t_l_c_row2;
+  vec4 t_c_l_row0;
+  vec4 t_c_l_row1;
+  vec4 t_c_l_row2;
+  vec4 intrinsics;
+  uvec4 img_info;
+  vec4 integ_params;
+  vec4 integ_params2;
+  uvec4 map_params;
+} fp;
+
+vec3 transform_l_c(vec3 p_c) {
+  return vec3(
+      dot(fp.t_l_c_row0.xyz, p_c) + fp.t_l_c_row0.w,
+      dot(fp.t_l_c_row1.xyz, p_c) + fp.t_l_c_row1.w,
+      dot(fp.t_l_c_row2.xyz, p_c) + fp.t_l_c_row2.w);
+}
+
+void touch_or_insert_block(ivec3 bidx) {
+  uint key = pack_block_key(bidx);
+  if (key == kEmptyKey) return;
+  uint mask = fp.map_params.x;
+  uint idx = hash_u32(key) & mask;
+  uint frame_id = fp.img_info.w;
+  uint max_blocks = fp.map_params.y;
+
+  uint first_tomb = kInvalidSlot;
+  uint first_tomb_probe = kHashMaxProbe;
+  uint empty_slot = kInvalidSlot;
+  uint empty_probe = kHashMaxProbe;
+  for (uint probe = 0u; probe < kHashMaxProbe; ++probe) {
+    uint cur = hash_keys[idx];
+    if (cur == key) {
+      hash_touched[idx] = frame_id;
+      return;
+    }
+    if (cur == kTombstoneKey && first_tomb == kInvalidSlot) {
+      first_tomb = idx;
+      first_tomb_probe = probe;
+    } else if (cur == kEmptyKey) {
+      empty_slot = idx;
+      empty_probe = probe;
+      break;
+    }
+    idx = (idx + 1u) & mask;
+  }
+
+  uint start_idx = (first_tomb != kInvalidSlot) ? first_tomb : empty_slot;
+  uint start_probe = (first_tomb != kInvalidSlot) ? first_tomb_probe : empty_probe;
+  if (start_idx == kInvalidSlot) {
+    atomicAdd(alloc_state.overflow_count, 1u);
+    return;
+  }
+
+  idx = start_idx;
+  for (uint probe = start_probe; probe < kHashMaxProbe; ++probe) {
+    uint cur = hash_keys[idx];
+    if (cur == key) {
+      hash_touched[idx] = frame_id;
+      return;
+    }
+    if (cur == kEmptyKey || cur == kTombstoneKey) {
+      uint prev = atomicCompSwap(hash_keys[idx], cur, key);
+      if (prev == key) {
+        hash_touched[idx] = frame_id;
+        return;
+      }
+      if (prev == cur) {
+        uint pool_slot = kInvalidSlot;
+        int prev_free = int(atomicAdd(alloc_state.free_count, 0xFFFFFFFFu));
+        if (prev_free > 0) {
+          pool_slot = free_slots[uint(prev_free - 1)];
+        } else {
+          atomicAdd(alloc_state.free_count, 1u);
+          pool_slot = atomicAdd(alloc_state.allocated_blocks, 1u);
+        }
+        if (pool_slot >= max_blocks) {
+          atomicMin(alloc_state.allocated_blocks, max_blocks);
+          atomicAdd(alloc_state.overflow_count, 1u);
+          hash_values[idx] = kInvalidSlot;
+          atomicExchange(hash_keys[idx], kTombstoneKey);
+          return;
+        }
+        hash_values[idx] = pool_slot;
+        block_meta[pool_slot] = ivec4(bidx, int(frame_id));
+        hash_touched[idx] = frame_id;
+        return;
+      }
+    }
+    idx = (idx + 1u) & mask;
+  }
+  atomicAdd(alloc_state.overflow_count, 1u);
+}
+
+void main() {
+  uint u = gl_GlobalInvocationID.x;
+  uint v = gl_GlobalInvocationID.y;
+  uint width = fp.img_info.x;
+  uint height = fp.img_info.y;
+  if (u >= width || v >= height) {
+    return;
+  }
+
+  float r = depth_data[v * width + u];
+  float min_d = fp.integ_params.z;
+  float max_d = fp.integ_params.w;
+  if (!(r >= min_d)) {
+    return;
+  }
+  if (r > max_d) {
+    r = max_d;
+  }
+
+  float trunc_dist = fp.integ_params.y;
+  float ray_end_r = r + trunc_dist;
+  float azimuth = (float(u) + 0.5) * fp.intrinsics.y + fp.intrinsics.x;
+  float polar = (float(v) + 0.5) * fp.intrinsics.w + fp.intrinsics.z;
+  float sin_p = sin(polar);
+  vec3 p_end_c = vec3(ray_end_r * cos(azimuth) * sin_p,
+                      ray_end_r * sin(azimuth) * sin_p,
+                      ray_end_r * cos(polar));
+
+  float block_size = fp.integ_params.x * float(kVoxelsPerSide);
+  float inv_bs = 1.0 / block_size;
+  vec3 origin_l = vec3(fp.t_l_c_row0.w, fp.t_l_c_row1.w, fp.t_l_c_row2.w);
+  vec3 end_l = transform_l_c(p_end_c);
+
+  vec3 p0 = origin_l * inv_bs;
+  vec3 p1 = end_l * inv_bs;
+  ivec3 curr = ivec3(floor(p0));
+  ivec3 target = ivec3(floor(p1));
+  touch_or_insert_block(curr);
+  if (curr == target) return;
+
+  vec3 dir = p1 - p0;
+  ivec3 step = ivec3(dir.x > 0.0 ? 1 : (dir.x < 0.0 ? -1 : 0),
+                     dir.y > 0.0 ? 1 : (dir.y < 0.0 ? -1 : 0),
+                     dir.z > 0.0 ? 1 : (dir.z < 0.0 ? -1 : 0));
+  vec3 t_max = vec3(1e30);
+  vec3 t_delta = vec3(1e30);
+  if (step.x != 0 && abs(dir.x) > 1e-12) {
+    t_max.x = (float(curr.x + (step.x > 0 ? 1 : 0)) - p0.x) / dir.x;
+    t_delta.x = abs(1.0 / dir.x);
+  }
+  if (step.y != 0 && abs(dir.y) > 1e-12) {
+    t_max.y = (float(curr.y + (step.y > 0 ? 1 : 0)) - p0.y) / dir.y;
+    t_delta.y = abs(1.0 / dir.y);
+  }
+  if (step.z != 0 && abs(dir.z) > 1e-12) {
+    t_max.z = (float(curr.z + (step.z > 0 ? 1 : 0)) - p0.z) / dir.z;
+    t_delta.z = abs(1.0 / dir.z);
+  }
+
+  int max_steps = abs(target.x - curr.x) + abs(target.y - curr.y) + abs(target.z - curr.z) + 2;
+  for (int i = 0; i < max_steps; ++i) {
+    if (t_max.x < t_max.y) {
+      if (t_max.x < t_max.z) {
+        if (t_max.x > 1.0) break;
+        curr.x += step.x;
+        t_max.x += t_delta.x;
+      } else {
+        if (t_max.z > 1.0) break;
+        curr.z += step.z;
+        t_max.z += t_delta.z;
+      }
+    } else {
+      if (t_max.y < t_max.z) {
+        if (t_max.y > 1.0) break;
+        curr.y += step.y;
+        t_max.y += t_delta.y;
+      } else {
+        if (t_max.z > 1.0) break;
+        curr.z += step.z;
+        t_max.z += t_delta.z;
+      }
+    }
+    touch_or_insert_block(curr);
+    if (curr == target) break;
+  }
+}

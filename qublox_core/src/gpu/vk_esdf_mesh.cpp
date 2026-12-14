@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 namespace qublox::gpu {
@@ -40,6 +41,72 @@ double timing_ms(const vk::DispatchTiming& t) {
   return (t.gpu_ms >= 0.0) ? t.gpu_ms : t.host_ms;
 }
 
+struct WeldedKey {
+  int32_t x, y, z;
+  bool operator==(const WeldedKey& o) const { return x == o.x && y == o.y && z == o.z; }
+};
+
+struct WeldedKeyHash {
+  size_t operator()(const WeldedKey& k) const {
+    size_t h = static_cast<size_t>(static_cast<uint32_t>(k.x)) * 73856093ull;
+    h ^= static_cast<size_t>(static_cast<uint32_t>(k.y)) * 19349663ull;
+    h ^= static_cast<size_t>(static_cast<uint32_t>(k.z)) * 83492791ull;
+    return h;
+  }
+};
+
+void populate_triangle_mesh(
+    const MeshVertexGpu* src,
+    size_t nverts,
+    bool weld_vertices,
+    io::TriangleMesh& dst) {
+  dst.vertices.clear();
+  dst.normals.clear();
+  dst.rgba_colors.clear();
+  dst.indices.clear();
+  if (nverts == 0u) {
+    return;
+  }
+  if (!weld_vertices) {
+    dst.vertices.resize(nverts);
+    dst.normals.resize(nverts);
+    dst.rgba_colors.resize(nverts);
+    for (size_t i = 0; i < nverts; ++i) {
+      dst.vertices[i] = {src[i].px, src[i].py, src[i].pz};
+      dst.normals[i] = {src[i].nx, src[i].ny, src[i].nz};
+      dst.rgba_colors[i] = src[i].rgba_packed;
+    }
+    return;
+  }
+
+  std::unordered_map<WeldedKey, uint32_t, WeldedKeyHash> map;
+  map.reserve(nverts / 2u + 16u);
+  dst.vertices.reserve(nverts / 2u + 16u);
+  dst.normals.reserve(nverts / 2u + 16u);
+  dst.rgba_colors.reserve(nverts / 2u + 16u);
+  dst.indices.resize(nverts);
+
+  for (size_t i = 0; i < nverts; ++i) {
+    const auto& v = src[i];
+    const WeldedKey key{
+        static_cast<int32_t>(std::lround(v.px * 1000.0f)),
+        static_cast<int32_t>(std::lround(v.py * 1000.0f)),
+        static_cast<int32_t>(std::lround(v.pz * 1000.0f)),
+    };
+    auto it = map.find(key);
+    if (it != map.end()) {
+      dst.indices[i] = it->second;
+    } else {
+      const uint32_t idx = static_cast<uint32_t>(dst.vertices.size());
+      map.emplace(key, idx);
+      dst.vertices.push_back({v.px, v.py, v.pz});
+      dst.normals.push_back({v.nx, v.ny, v.nz});
+      dst.rgba_colors.push_back(v.rgba_packed);
+      dst.indices[i] = idx;
+    }
+  }
+}
+
 }  // namespace
 
 // ---------------- VulkanEsdfIntegrator ----------------
@@ -53,7 +120,7 @@ VulkanEsdfIntegrator::VulkanEsdfIntegrator(const vk::VulkanContext& ctx, uint32_
   pipe_propagate_ = ctx_.create_compute_pipeline(
       vk::resolve_shader_path("esdf/esdf_propagate_neighbors.comp.spv"), 6, 20);
   pipe_slice_2d_ = ctx_.create_compute_pipeline(
-      vk::resolve_shader_path("esdf/esdf_slice_2d.comp.spv"), 4, 40);
+      vk::resolve_shader_path("esdf/esdf_slice_2d.comp.spv"), 4, 44);
 
   esdf_pool_.init(ctx_, kVoxelsPerBlock * sizeof(EsdfVoxelGpu), capacity_blocks_);
   capacity_blocks_ = esdf_pool_.capacity_blocks();
@@ -203,7 +270,8 @@ EsdfStats VulkanEsdfIntegrator::sweep_and_propagate(
 
 EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
     const VulkanTsdfMapper& mapper,
-    const cpu_ref::EsdfIntegratorConfig& config) {
+    const cpu_ref::EsdfIntegratorConfig& config,
+    float unknown_value) {
   sync_capacity(mapper.capacity_blocks());
   EsdfSlice2D slice{};
   slice.voxel_size = mapper.config().voxel_size_m;
@@ -247,6 +315,7 @@ EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
     uint32_t max_blocks;
     float voxel_size;
     uint32_t max_dist_sq_vox;
+    float unknown_value;
   } pc{
       min_b.x * kVoxelsPerSide,
       min_b.y * kVoxelsPerSide,
@@ -258,6 +327,7 @@ EsdfSlice2D VulkanEsdfIntegrator::extract_slice_2d(
       mapper.capacity_blocks(),
       slice.voxel_size,
       max_dist_sq_vox,
+      unknown_value,
   };
 
   ctx_.dispatch_sync(
@@ -362,13 +432,29 @@ void VulkanMeshExtractor::sync_capacity(uint32_t required_blocks) {
   buf_tri_offsets_ = ctx_.create_storage_buffer(capacity_blocks_ * sizeof(uint32_t), true);
 }
 
+void VulkanMeshExtractor::ensure_triangle_capacity(uint32_t required_triangles) {
+  if (required_triangles <= max_triangles_) {
+    return;
+  }
+  uint32_t new_cap = max_triangles_ == 0u ? 65536u : max_triangles_;
+  while (new_cap < required_triangles) {
+    new_cap *= 2u;
+  }
+  ctx_.destroy_buffer(buf_out_vertices_);
+  max_triangles_ = new_cap;
+  buf_out_vertices_ = ctx_.create_storage_buffer(
+      static_cast<VkDeviceSize>(max_triangles_) * 3ull * sizeof(MeshVertexGpu), true);
+}
+
 MeshStats VulkanMeshExtractor::extract_mesh(
     const VulkanTsdfMapper& mapper,
     io::TriangleMesh& out_mesh,
-    float min_weight) {
+    float min_weight,
+    bool weld_vertices) {
   out_mesh.vertices.clear();
   out_mesh.normals.clear();
   out_mesh.rgba_colors.clear();
+  out_mesh.indices.clear();
 
   MeshStats stats{};
   const auto active_slots = mapper.collect_active_slots();
@@ -406,10 +492,11 @@ MeshStats VulkanMeshExtractor::extract_mesh(
   // Pass 2: GPU Exclusive Prefix-Sum over block triangle counts.
   const uint32_t total_tris =
       mapper.gpu_exclusive_prefix_sum(buf_tri_counts_, buf_tri_offsets_, stats.active_blocks);
-  stats.total_triangles = std::min(total_tris, max_triangles_);
+  stats.total_triangles = total_tris;
   if (stats.total_triangles == 0u) {
     return stats;
   }
+  ensure_triangle_capacity(stats.total_triangles);
 
   // Pass 3: Emit compacted triangle vertices (pos, normal, rgba8).
   struct EmitPush {
@@ -436,16 +523,8 @@ MeshStats VulkanMeshExtractor::extract_mesh(
       stats.active_blocks));
 
   const size_t nverts = static_cast<size_t>(stats.total_triangles) * 3u;
-  out_mesh.vertices.resize(nverts);
-  out_mesh.normals.resize(nverts);
-  out_mesh.rgba_colors.resize(nverts);
-
   const auto* vgpu = static_cast<const MeshVertexGpu*>(buf_out_vertices_.mapped);
-  for (size_t i = 0; i < nverts; ++i) {
-    out_mesh.vertices[i] = {vgpu[i].px, vgpu[i].py, vgpu[i].pz};
-    out_mesh.normals[i] = {vgpu[i].nx, vgpu[i].ny, vgpu[i].nz};
-    out_mesh.rgba_colors[i] = vgpu[i].rgba_packed;
-  }
+  populate_triangle_mesh(vgpu, nverts, weld_vertices, out_mesh);
 
   return stats;
 }
@@ -454,7 +533,8 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
     const VulkanTsdfMapper& mapper,
     const std::vector<uint32_t>& target_slots,
     std::vector<MeshBlockData>& out_blocks,
-    float min_weight) {
+    float min_weight,
+    bool weld_vertices) {
   out_blocks.clear();
   MeshStats stats{};
   if (target_slots.empty()) {
@@ -489,7 +569,10 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
 
   const uint32_t total_tris =
       mapper.gpu_exclusive_prefix_sum(buf_tri_counts_, buf_tri_offsets_, stats.active_blocks);
-  stats.total_triangles = std::min(total_tris, max_triangles_);
+  stats.total_triangles = total_tris;
+  if (stats.total_triangles > 0u) {
+    ensure_triangle_capacity(stats.total_triangles);
+  }
 
   const auto* counts = static_cast<const uint32_t*>(buf_tri_counts_.mapped);
   const auto* offsets = static_cast<const uint32_t*>(buf_tri_offsets_.mapped);
@@ -533,15 +616,7 @@ MeshStats VulkanMeshExtractor::extract_blocks_incremental(
     }
     const size_t nverts = static_cast<size_t>(tri_cnt) * 3u;
     const size_t v_start = static_cast<size_t>(tri_off) * 3u;
-    blk.mesh.vertices.resize(nverts);
-    blk.mesh.normals.resize(nverts);
-    blk.mesh.rgba_colors.resize(nverts);
-    for (size_t i = 0; i < nverts; ++i) {
-      const auto& v = vgpu[v_start + i];
-      blk.mesh.vertices[i] = {v.px, v.py, v.pz};
-      blk.mesh.normals[i] = {v.nx, v.ny, v.nz};
-      blk.mesh.rgba_colors[i] = v.rgba_packed;
-    }
+    populate_triangle_mesh(vgpu + v_start, nverts, weld_vertices, blk.mesh);
   }
 
   return stats;

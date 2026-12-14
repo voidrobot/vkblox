@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 
 namespace qublox::ros {
 
@@ -22,7 +23,6 @@ qublox_msgs::msg::MeshBlock fill_mesh_block(const io::TriangleMesh& mesh) {
   blk.vertices.resize(nverts);
   blk.normals.resize(nverts);
   blk.colors.resize(nverts);
-  blk.triangles.resize(nverts);
 
   for (size_t i = 0; i < nverts; ++i) {
     blk.vertices[i].x = mesh.vertices[i].x;
@@ -43,8 +43,18 @@ qublox_msgs::msg::MeshBlock fill_mesh_block(const io::TriangleMesh& mesh) {
     blk.colors[i].g = static_cast<float>(g) / 255.0f;
     blk.colors[i].b = static_cast<float>(b) / 255.0f;
     blk.colors[i].a = static_cast<float>(a) / 255.0f;
+  }
 
-    blk.triangles[i] = static_cast<int32_t>(i);
+  if (!mesh.indices.empty()) {
+    blk.triangles.resize(mesh.indices.size());
+    for (size_t i = 0; i < mesh.indices.size(); ++i) {
+      blk.triangles[i] = static_cast<int32_t>(mesh.indices[i]);
+    }
+  } else {
+    blk.triangles.resize(nverts);
+    for (size_t i = 0; i < nverts; ++i) {
+      blk.triangles[i] = static_cast<int32_t>(i);
+    }
   }
   return blk;
 }
@@ -158,6 +168,38 @@ bool mask_image_from_ros(const sensor_msgs::msg::Image& msg, MaskImage& out) {
   return true;
 }
 
+bool pointcloud2_to_xyz(const sensor_msgs::msg::PointCloud2& msg, std::vector<Vec3f>& out_points) {
+  out_points.clear();
+  if (msg.point_step < 12u || msg.data.empty()) {
+    return false;
+  }
+  int off_x = -1, off_y = -1, off_z = -1;
+  for (const auto& f : msg.fields) {
+    if (f.datatype != sensor_msgs::msg::PointField::FLOAT32) continue;
+    if (f.name == "x") off_x = static_cast<int>(f.offset);
+    else if (f.name == "y") off_y = static_cast<int>(f.offset);
+    else if (f.name == "z") off_z = static_cast<int>(f.offset);
+  }
+  if (off_x < 0 || off_y < 0 || off_z < 0) {
+    return false;
+  }
+  const size_t npts = static_cast<size_t>(msg.width) * static_cast<size_t>(msg.height);
+  const size_t max_pts = msg.data.size() / static_cast<size_t>(msg.point_step);
+  const size_t count = std::min(npts, max_pts);
+  out_points.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const uint8_t* ptr = msg.data.data() + i * static_cast<size_t>(msg.point_step);
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::memcpy(&x, ptr + off_x, sizeof(float));
+    std::memcpy(&y, ptr + off_y, sizeof(float));
+    std::memcpy(&z, ptr + off_z, sizeof(float));
+    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
+      out_points.push_back({x, y, z});
+    }
+  }
+  return !out_points.empty();
+}
+
 Camera camera_from_ros(const sensor_msgs::msg::CameraInfo& msg) {
   Camera cam{};
   cam.fx = static_cast<float>(msg.k[0]);
@@ -181,7 +223,8 @@ Transform transform_from_ros(const geometry_msgs::msg::TransformStamped& msg) {
 qublox_msgs::msg::DistanceMapSlice slice_to_ros(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
-    float slice_height_m) {
+    float slice_height_m,
+    float unknown_value) {
   qublox_msgs::msg::DistanceMapSlice msg{};
   msg.header = header;
   msg.resolution = slice.voxel_size;
@@ -190,7 +233,7 @@ qublox_msgs::msg::DistanceMapSlice slice_to_ros(
   msg.origin.x = slice.min_x;
   msg.origin.y = slice.min_y;
   msg.origin.z = slice_height_m;
-  msg.unknown_value = kEsdfUnknownDistance;
+  msg.unknown_value = unknown_value;
   msg.data = slice.distances;
   return msg;
 }
@@ -198,8 +241,9 @@ qublox_msgs::msg::DistanceMapSlice slice_to_ros(
 nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
-    float slice_height_m,
-    float max_cost_distance_m) {
+    float /*slice_height_m*/,
+    float /*max_cost_distance_m*/,
+    float unknown_value) {
   nav_msgs::msg::OccupancyGrid msg{};
   msg.header = header;
   msg.info.map_load_time = header.stamp;
@@ -208,25 +252,20 @@ nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
   msg.info.height = static_cast<uint32_t>(slice.height);
   msg.info.origin.position.x = slice.min_x;
   msg.info.origin.position.y = slice.min_y;
-  msg.info.origin.position.z = slice_height_m;
+  msg.info.origin.position.z = 0.0;  // Upstream nvblox_node.cpp L897
   msg.info.origin.orientation.w = 1.0;
 
+  // Upstream esdf_slicer.cu L104: binary occupancy grid (100 occupied, 0 free, -1 unknown).
   const size_t n = slice.distances.size();
   msg.data.resize(n, static_cast<int8_t>(-1));
-  const float inv_max = (max_cost_distance_m > 1e-4f) ? (1.0f / max_cost_distance_m) : 1.0f;
-
   for (size_t i = 0; i < n; ++i) {
     const float d = slice.distances[i];
-    if (!std::isfinite(d) || d <= kEsdfUnknownDistance * 0.5f) {
+    if (!std::isfinite(d) || std::abs(d - unknown_value) < 1e-3f) {
       msg.data[i] = static_cast<int8_t>(-1);
-    } else if (d <= 0.0f) {
+    } else if (d < 1e-2f) {
       msg.data[i] = static_cast<int8_t>(100);
-    } else if (d >= max_cost_distance_m) {
-      msg.data[i] = static_cast<int8_t>(0);
     } else {
-      const float ratio = 1.0f - (d * inv_max);
-      const int val = static_cast<int>(std::lround(ratio * 99.0f));
-      msg.data[i] = static_cast<int8_t>(val < 1 ? 1 : (val > 99 ? 99 : val));
+      msg.data[i] = static_cast<int8_t>(0);
     }
   }
   return msg;
@@ -314,7 +353,8 @@ visualization_msgs::msg::Marker mesh_to_marker(
 sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
-    float slice_height_m) {
+    float slice_height_m,
+    float unknown_value) {
   sensor_msgs::msg::PointCloud2 msg{};
   msg.header = header;
   msg.height = 1u;
@@ -338,7 +378,7 @@ sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
     for (int x = 0; x < slice.width; ++x) {
       const float d = slice.distances[static_cast<size_t>(y) * static_cast<size_t>(slice.width) +
                                       static_cast<size_t>(x)];
-      if (!std::isfinite(d) || d <= kEsdfUnknownDistance * 0.5f) {
+      if (!std::isfinite(d) || std::abs(d - unknown_value) < 1e-3f) {
         continue;
       }
       const float wx = slice.min_x + (static_cast<float>(x) + 0.5f) * slice.voxel_size;
@@ -396,28 +436,47 @@ qublox_msgs::msg::VoxelBlockLayer dynamic_voxels_to_layer(
   msg.header = header;
   msg.block_size_m = block_size_m;
   msg.voxel_size_m = voxel_size_m;
+  msg.layer_type = 2;  // Occupancy layer
   msg.clear = true;
-  if (points.empty()) {
+  if (points.empty() || block_size_m <= 1e-6f) {
     return msg;
   }
 
-  qublox_msgs::msg::Index3D bidx{};
-  msg.block_indices.push_back(bidx);
-
-  qublox_msgs::msg::VoxelBlock blk{};
-  blk.centers.resize(points.size());
-  blk.colors.resize(points.size());
-  for (size_t i = 0; i < points.size(); ++i) {
-    blk.centers[i].x = points[i].x;
-    blk.centers[i].y = points[i].y;
-    blk.centers[i].z = points[i].z;
-    // Matches upstream isaac_ros_nvblox layer_publishing.cpp occupancyVoxelToRgb(): red (1, 0, 0, 1).
-    blk.colors[i].r = 1.0f;
-    blk.colors[i].g = 0.0f;
-    blk.colors[i].b = 0.0f;
-    blk.colors[i].a = 1.0f;
+  const float inv_bs = 1.0f / block_size_m;
+  std::unordered_map<Index3D, size_t, Index3DHash> block_map;
+  for (const auto& p : points) {
+    const Index3D bidx{
+        static_cast<int32_t>(std::floor(p.x * inv_bs)),
+        static_cast<int32_t>(std::floor(p.y * inv_bs)),
+        static_cast<int32_t>(std::floor(p.z * inv_bs)),
+    };
+    size_t idx = 0u;
+    auto it = block_map.find(bidx);
+    if (it == block_map.end()) {
+      idx = msg.blocks.size();
+      block_map.emplace(bidx, idx);
+      qublox_msgs::msg::Index3D rb{};
+      rb.x = bidx.x;
+      rb.y = bidx.y;
+      rb.z = bidx.z;
+      msg.block_indices.push_back(rb);
+      msg.blocks.emplace_back();
+    } else {
+      idx = it->second;
+    }
+    auto& blk = msg.blocks[idx];
+    geometry_msgs::msg::Point32 pt{};
+    pt.x = p.x;
+    pt.y = p.y;
+    pt.z = p.z;
+    blk.centers.push_back(pt);
+    std_msgs::msg::ColorRGBA col{};
+    col.r = 1.0f;
+    col.g = 0.0f;
+    col.b = 0.0f;
+    col.a = 1.0f;
+    blk.colors.push_back(col);
   }
-  msg.blocks.push_back(std::move(blk));
   return msg;
 }
 

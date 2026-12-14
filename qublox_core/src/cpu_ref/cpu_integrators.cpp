@@ -567,11 +567,12 @@ EsdfSlice2D extract_esdf_slice_2d(
           const int gx = (bidx.x - min_bx) * kVoxelsPerSide + vx;
           float& cell = slice.distances[static_cast<size_t>(gy) * static_cast<size_t>(slice.width) +
                                         static_cast<size_t>(gx)];
-          // Unsigned distance (0.0 on obstacle sites, positive in freespace) matching upstream nvblox.
+          // Signed distance (negative inside obstacles, 0.0 on sites, positive in freespace) matching upstream esdf_slicer.cu L64-67.
+          const float signed_d = (ev.is_inside != 0u) ? -ev.distance_m : ev.distance_m;
           if (cell <= kEsdfUnknownDistance * 0.5f) {
-            cell = ev.distance_m;
+            cell = signed_d;
           } else {
-            cell = std::min(cell, ev.distance_m);
+            cell = std::min(cell, signed_d);
           }
         }
       }

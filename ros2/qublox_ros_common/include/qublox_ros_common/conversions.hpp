@@ -25,19 +25,22 @@ namespace qublox::ros {
 bool depth_image_from_ros(const sensor_msgs::msg::Image& msg, DepthImage& out);
 bool color_image_from_ros(const sensor_msgs::msg::Image& msg, ColorImage& out);
 bool mask_image_from_ros(const sensor_msgs::msg::Image& msg, MaskImage& out);
+bool pointcloud2_to_xyz(const sensor_msgs::msg::PointCloud2& msg, std::vector<Vec3f>& out_points);
 Camera camera_from_ros(const sensor_msgs::msg::CameraInfo& msg);
 Transform transform_from_ros(const geometry_msgs::msg::TransformStamped& msg);
 
 qublox_msgs::msg::DistanceMapSlice slice_to_ros(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
-    float slice_height_m = 0.0f);
+    float slice_height_m = 0.0f,
+    float unknown_value = kEsdfUnknownDistance);
 
 nav_msgs::msg::OccupancyGrid slice_to_occupancy_grid(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
     float slice_height_m = 0.0f,
-    float max_cost_distance_m = 1.0f);
+    float max_cost_distance_m = 1.0f,
+    float unknown_value = kEsdfUnknownDistance);
 
 qublox_msgs::msg::Mesh mesh_to_ros(
     const io::TriangleMesh& mesh,
@@ -58,7 +61,8 @@ visualization_msgs::msg::Marker mesh_to_marker(
 sensor_msgs::msg::PointCloud2 slice_to_pointcloud2(
     const EsdfSlice2D& slice,
     const std_msgs::msg::Header& header,
-    float slice_height_m = 0.25f);
+    float slice_height_m = 0.25f,
+    float unknown_value = kEsdfUnknownDistance);
 
 sensor_msgs::msg::PointCloud2 dynamic_points_to_esdf_pointcloud2(
     const std::vector<Vec3f>& points,

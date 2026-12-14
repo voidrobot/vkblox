@@ -45,6 +45,9 @@ set(QUBLOX_SHADER_SOURCES
   integrators/occupancy_integrate.comp
   integrators/occupancy_decay.comp
   integrators/freespace_update.comp
+  integrators/tsdf_decay.comp
+  integrators/raycast_alloc_lidar.comp
+  integrators/tsdf_integrate_lidar.comp
   esdf/esdf_init_combined.comp
   esdf/esdf_squash_2d.comp
   esdf/esdf_edt_2d_pass.comp

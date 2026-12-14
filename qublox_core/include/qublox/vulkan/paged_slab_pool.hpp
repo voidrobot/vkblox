@@ -85,6 +85,10 @@ class PagedSlabPool {
           std::to_string(kMaxTotalBlocks) + " blocks (" + std::to_string(kMaxChunks) + " chunks).");
     }
     const uint32_t needed_chunks = (min_blocks + kBlocksPerChunk - 1u) >> kChunkShift;
+    if (needed_chunks > kMaxChunks) {
+      throw std::runtime_error(
+          "PagedSlabPool needed_chunks exceeds kMaxChunks (" + std::to_string(kMaxChunks) + ").");
+    }
     if (needed_chunks <= chunks_.size()) {
       return false;
     }

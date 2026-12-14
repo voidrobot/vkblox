@@ -24,38 +24,80 @@ layout(push_constant) uniform PushConstants {
   uint dt_ms;
   uint min_duration_for_freespace_ms;
   uint min_consecutive_occ_for_reset_ms;
+  uint max_unobserved_to_keep_consec_ms;
   float max_tsdf_dist_for_occ_m;
   float min_tsdf_weight;
+  uint check_neighborhood;
 } pc;
+
+shared vec2 s_tsdf[512];
+
+bool is_neighborhood_free(uint v_lin) {
+  uvec3 vc = voxel_coords_from_linear(v_lin);
+  int x0 = max(0, int(vc.x) - 1);
+  int x1 = min(7, int(vc.x) + 1);
+  int y0 = max(0, int(vc.y) - 1);
+  int y1 = min(7, int(vc.y) + 1);
+  int z0 = max(0, int(vc.z) - 1);
+  int z1 = min(7, int(vc.z) + 1);
+  for (int x = x0; x <= x1; ++x) {
+    for (int y = y0; y <= y1; ++y) {
+      for (int z = z0; z <= z1; ++z) {
+        vec2 ntv = s_tsdf[linear_voxel_index(uint(x), uint(y), uint(z))];
+        if (ntv.y >= pc.min_tsdf_weight && ntv.x <= pc.max_tsdf_dist_for_occ_m) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
 
 void update_voxel(uint slot, uint v_lin) {
   uint cidx = chunk_index_of(slot);
   uint vox_off = chunk_voxel_offset(slot, v_lin);
-  vec2 tv = tsdf_chunks.chunks[cidx].voxels[vox_off];
+  vec2 tv = s_tsdf[v_lin];
   if (tv.y < pc.min_tsdf_weight) {
     return;
   }
 
   FreespaceChunkRef fs_chunk = freespace_chunks.chunks[cidx];
   uvec4 fs = fs_chunk.voxels[vox_off];
+  // Upstream freespace_integrator_impl.cuh L164-179: initialize on first observation without updating.
   if (fs.w == 0u) {
     fs.x = pc.current_time_ms;
     fs.y = 0u;
     fs.z = 0u;
     fs.w = 1u;
+    fs_chunk.voxels[vox_off] = fs;
+    return;
   }
 
   bool is_occupied = (tv.x <= pc.max_tsdf_dist_for_occ_m);
   if (is_occupied) {
-    fs.x = pc.current_time_ms;
-    fs.y += pc.dt_ms;
-    if (fs.y >= pc.min_consecutive_occ_for_reset_ms) {
-      fs.z = 0u;
-    }
-  } else {
-    fs.y = 0u;
+    // Upstream L184-192: keep consecutive occupancy alive within unobserved grace window (200ms).
     if (pc.current_time_ms >= fs.x &&
-        (pc.current_time_ms - fs.x) >= pc.min_duration_for_freespace_ms) {
+        (pc.current_time_ms - fs.x) <= pc.max_unobserved_to_keep_consec_ms) {
+      fs.y += pc.dt_ms;
+    } else {
+      fs.y = pc.dt_ms;
+    }
+    fs.x = pc.current_time_ms;
+  } else {
+    if (pc.current_time_ms >= fs.x &&
+        (pc.current_time_ms - fs.x) > pc.max_unobserved_to_keep_consec_ms) {
+      fs.y = 0u;
+    }
+  }
+
+  // Upstream L219-237: HCF reset and 3x3x3 neighborhood check.
+  if (fs.y >= pc.min_consecutive_occ_for_reset_ms) {
+    fs.z = 0u;
+  } else if (!is_occupied &&
+             pc.current_time_ms >= fs.x &&
+             (pc.current_time_ms - fs.x) >= pc.min_duration_for_freespace_ms) {
+    bool nb_free = (pc.check_neighborhood == 0u) || is_neighborhood_free(v_lin);
+    if (nb_free) {
       fs.z = 1u;
     }
   }
@@ -66,6 +108,12 @@ void update_voxel(uint slot, uint v_lin) {
 void main() {
   uint slot = active_slots[gl_WorkGroupID.x];
   uint lid = gl_LocalInvocationID.x;
+  TsdfChunkRef tsdf_chunk = tsdf_chunks.chunks[chunk_index_of(slot)];
+  uint base = (slot & kChunkMask) << 9u;
+  s_tsdf[lid] = tsdf_chunk.voxels[base + lid];
+  s_tsdf[lid + 256u] = tsdf_chunk.voxels[base + lid + 256u];
+  barrier();
+
   update_voxel(slot, lid);
   update_voxel(slot, lid + 256u);
 }

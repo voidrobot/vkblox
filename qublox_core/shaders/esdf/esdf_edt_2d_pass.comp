@@ -17,15 +17,17 @@ layout(std430, set = 0, binding = 1) buffer OutGridBuffer {
 layout(push_constant) uniform PushConstants {
   uint width;
   uint height;
-  uint axis;             // 0 = X pass (packed dist_sq|obs), 1 = Y pass (floatBitsToUint(dist_m))
+  uint axis;             // 0 = X pass (packed dist_sq|flags), 1 = Y pass (floatBitsToUint(dist_m))
   uint max_dist_sq_vox;
   uint max_radius_vox;
   float voxel_size;
+  float unknown_value;
 } pc;
 
 const uint kDistMask     = 0x00FFFFFFu;
+const uint kFlagMask     = 0xFF000000u;
 const uint kFlagObserved = 1u << 24u;
-const float kUnknownDist = -1000.0;
+const uint kFlagInside   = 1u << 26u;
 
 void main() {
   uint gid = gl_GlobalInvocationID.x;
@@ -39,13 +41,13 @@ void main() {
     for (uint x = 0u; x < pc.width; ++x) {
       uint raw = in_grid[row_base + x];
       uint dsq = raw & kDistMask;
-      uint obs = raw & kFlagObserved;
+      uint flags = raw & kFlagMask;
       if (dsq == 0u) {
         last_site = int(x);
       }
       int dx = int(x) - last_site;
       uint cand = (dx < 4096) ? uint(dx * dx) : pc.max_dist_sq_vox;
-      out_grid[row_base + x] = (min(min(dsq, cand), pc.max_dist_sq_vox) & kDistMask) | obs;
+      out_grid[row_base + x] = (min(min(dsq, cand), pc.max_dist_sq_vox) & kDistMask) | flags;
     }
 
     // Backward pass (right -> left)
@@ -54,13 +56,13 @@ void main() {
       uint idx = row_base + uint(x);
       uint fwd = out_grid[idx];
       uint dsq_fwd = fwd & kDistMask;
-      uint obs = fwd & kFlagObserved;
+      uint flags = fwd & kFlagMask;
       if (dsq_fwd == 0u) {
         last_site = x;
       }
       int dx = last_site - x;
       uint cand = (dx < 4096) ? uint(dx * dx) : pc.max_dist_sq_vox;
-      out_grid[idx] = (min(dsq_fwd, cand) & kDistMask) | obs;
+      out_grid[idx] = (min(dsq_fwd, cand) & kDistMask) | flags;
     }
   } else {
     // 1 thread per 2D cell -> massive parallelism across Adreno 128-wide subgroups!
@@ -71,7 +73,7 @@ void main() {
 
     uint center_raw = in_grid[gid];
     if ((center_raw & kFlagObserved) == 0u) {
-      out_grid[gid] = floatBitsToUint(kUnknownDist);
+      out_grid[gid] = floatBitsToUint(pc.unknown_value);
       return;
     }
 
@@ -93,6 +95,10 @@ void main() {
     }
 
     float dist_m = sqrt(float(min(best_sq, pc.max_dist_sq_vox))) * pc.voxel_size;
+    // Upstream esdf_slicer.cu L64-67: negate distance for interior voxels.
+    if ((center_raw & kFlagInside) != 0u) {
+      dist_m = -dist_m;
+    }
     out_grid[gid] = floatBitsToUint(dist_m);
   }
 }

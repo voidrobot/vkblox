@@ -54,7 +54,8 @@ class VulkanEsdfIntegrator {
 
   EsdfSlice2D extract_slice_2d(
       const VulkanTsdfMapper& mapper,
-      const cpu_ref::EsdfIntegratorConfig& config);
+      const cpu_ref::EsdfIntegratorConfig& config,
+      float unknown_value = kEsdfUnknownDistance);
 
   void download_esdf_layer(
       const VulkanTsdfMapper& mapper,
@@ -98,16 +99,19 @@ class VulkanMeshExtractor {
   MeshStats extract_mesh(
       const VulkanTsdfMapper& mapper,
       io::TriangleMesh& out_mesh,
-      float min_weight = 1e-4f);
+      float min_weight = 1e-4f,
+      bool weld_vertices = false);
 
   // Upstream nvblox integrateBlocksGPU equivalent: extracts meshes only for dirty slots.
   MeshStats extract_blocks_incremental(
       const VulkanTsdfMapper& mapper,
       const std::vector<uint32_t>& target_slots,
       std::vector<MeshBlockData>& out_blocks,
-      float min_weight = 1e-4f);
+      float min_weight = 1e-4f,
+      bool weld_vertices = true);
 
  private:
+  void ensure_triangle_capacity(uint32_t required_triangles);
   const vk::VulkanContext& ctx_;
   uint32_t capacity_blocks_ = vk::kBlocksPerChunk;
   uint32_t max_triangles_ = 524288u;

@@ -20,6 +20,7 @@ struct alignas(8) ColorVoxel {
 static_assert(sizeof(ColorVoxel) == 8, "ColorVoxel must be 8 bytes for GPU SSBO layout.");
 
 constexpr float kEsdfUnknownDistance = -1000.0f;
+constexpr float kEsdfUnknownDistanceOptimistic = 1000.0f;
 
 // Aligned with upstream nvblox::EsdfVoxel semantics.
 struct EsdfVoxel {
