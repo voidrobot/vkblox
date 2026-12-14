@@ -7,8 +7,9 @@
 #   3) ./docker/demo.sh stop-ros                        # Stop ROS launch only (keep both containers alive)
 #   4) ./docker/demo.sh reset-sim                       # Reset robot, humans & /clock to t=0 without restarting Sim
 #   5) ./docker/demo.sh vkblox --target ventuno-q [--reset] [--rebuild]
-#   6) ./docker/demo.sh shell [isaac-ros|dev|isaac-sim] # Open interactive bash in a running container
-#   7) ./docker/demo.sh down                            # Stop and remove all demo containers
+#   6) ./docker/demo.sh full-stack --target ventuno-q [--reset] [--no-rviz]
+#   7) ./docker/demo.sh shell [isaac-ros|dev|isaac-sim] # Open interactive bash in a running container
+#   8) ./docker/demo.sh down                            # Stop and remove all demo containers
 
 set -euo pipefail
 
@@ -53,6 +54,14 @@ Persistent Workflow (recommended — avoids restarting Isaac Sim between runs):
       persistent ROS container (starts it automatically if not running).
       --reset   : run stop-ros + reset-sim before launching.
       --rebuild : force colcon rebuild of vkblox workspace (skipped if already built).
+
+  full-stack --target <ssh-host> [--remote-root <path>] [--reset] [--no-rviz] [--x11-forward]
+             [--seg-backend <qrb_ros|onnx|passthrough_empty>] [--model-path <path>]
+             [--launch-qrb-inference]
+      Run the entire robotics stack (ventuno_q_segmentation + vkblox_node + Nav2 + RViz2)
+      natively on the target board without any host ROS container. Host runs only Isaac Sim.
+      --x11-forward : forward target RViz2 window to host display via ssh -Y (useful when no
+                      HDMI monitor is attached to the target board).
 
   shell [isaac-ros|dev|isaac-sim]
       Open an interactive bash shell inside a running persistent container (default: isaac-ros).
@@ -101,7 +110,7 @@ stop_ros_on_target() {
     return 0
   fi
   ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
-    "pkill -f '[v]kblox_node|[i]saac_sim_vkblox_target.launch.py|[f]ront_cam_rgb_to_optical_tf' 2>/dev/null || true" \
+    "pkill -f '[v]kblox_node|[i]saac_sim_vkblox_target.launch.py|[v]entuno_q_full_stack.launch.py|[f]ront_cam_rgb_to_optical_tf|[m]ap_to_odom_static_tf|[s]egmentation_node|[c]omponent_container|[r]viz2|[b]t_navigator|[c]ontroller_server|[p]lanner_server|[b]ehavior_server|[s]moother_server|[w]aypoint_follower|[v]elocity_smoother|[c]ollision_monitor|[d]ocking_server|[l]ifecycle_manager' 2>/dev/null || true" \
     </dev/null >/dev/null 2>&1 || true
 }
 
@@ -429,6 +438,115 @@ cmd_vkblox() {
   ' _ "${run_local}" "${enable_mask}" "${do_rebuild}"
 }
 
+cmd_full_stack() {
+  local target_host="${VKBLOX_TARGET_HOST:-}"
+  local remote_root="${VKBLOX_REMOTE_ROOT:-/home/arduino/workspace/vkblox}"
+  local do_reset="False"
+  local enable_rviz="True"
+  local x11_forward="False"
+  local seg_backend="qrb_ros"
+  local model_path=""
+  local launch_qrb="False"
+  local extra_args=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target)
+        target_host="${2:?Missing SSH host after --target}"
+        shift 2
+        ;;
+      --remote-root)
+        remote_root="${2:?Missing path after --remote-root}"
+        shift 2
+        ;;
+      --reset)
+        do_reset="True"
+        shift
+        ;;
+      --no-rviz)
+        enable_rviz="False"
+        shift
+        ;;
+      --x11-forward)
+        x11_forward="True"
+        shift
+        ;;
+      --seg-backend)
+        seg_backend="${2:?Missing backend after --seg-backend}"
+        shift 2
+        ;;
+      --model-path)
+        model_path="${2:?Missing path after --model-path}"
+        shift 2
+        ;;
+      --launch-qrb-inference)
+        launch_qrb="True"
+        shift
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        extra_args+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [[ -z "${target_host}" ]]; then
+    echo "Error: specify --target <ssh-host> (or VKBLOX_TARGET_HOST) for full-stack mode." >&2
+    exit 2
+  fi
+
+  if [[ "${do_reset}" == "True" ]]; then
+    stop_ros_on_target "${target_host}"
+    cmd_reset_sim
+  fi
+
+  _FULL_STACK_CLEANUP_DONE="0"
+  _FULL_STACK_TARGET_HOST="${target_host}"
+  cleanup_full_stack() {
+    if [[ "${_FULL_STACK_CLEANUP_DONE:-0}" == "1" ]]; then
+      return 0
+    fi
+    _FULL_STACK_CLEANUP_DONE="1"
+    if [[ -n "${_FULL_STACK_TARGET_HOST:-}" ]]; then
+      stop_ros_on_target "${_FULL_STACK_TARGET_HOST}"
+    fi
+  }
+  trap cleanup_full_stack EXIT INT TERM
+
+  local dds_profile="${VKBLOX_DDS_PROFILE:-fastdds_udp.xml}"
+  local launch_args=(
+    "rviz:=${enable_rviz}"
+    "seg_backend:=${seg_backend}"
+    "launch_qrb_inference:=${launch_qrb}"
+  )
+  if [[ -n "${model_path}" ]]; then
+    launch_args+=("seg_model_path:=${model_path}")
+  fi
+  if [[ ${#extra_args[@]} -gt 0 ]]; then
+    launch_args+=("${extra_args[@]}")
+  fi
+
+  local ssh_flags=(-T -o BatchMode=yes -o ConnectTimeout=5)
+  local display_setup="export DISPLAY=\${DISPLAY:-:0} && if [[ -z \"\${XAUTHORITY:-}\" ]]; then export XAUTHORITY=\$(ls /run/user/\$(id -u)/.mutter-Xwaylandauth.* \"\${HOME}/.Xauthority\" 2>/dev/null | head -n1); fi"
+  if [[ "${x11_forward}" == "True" ]]; then
+    allow_x11
+    ssh_flags=(-Y -T -o BatchMode=yes -o ConnectTimeout=5)
+    display_setup="export LIBGL_ALWAYS_INDIRECT=0"
+  fi
+
+  echo "[demo] Starting onboard full-stack on target '${target_host}' (${remote_root}, DDS=${dds_profile}, host ROS container=NONE)..."
+  ssh "${ssh_flags[@]}" "${target_host}" \
+    "${display_setup} && \
+     source /opt/ros/jazzy/setup.bash && \
+     source ${remote_root}/install_ros2/setup.bash && \
+     export FASTRTPS_DEFAULT_PROFILES_FILE=${remote_root}/install_ros2/vkblox_examples/share/vkblox_examples/config/${dds_profile} && \
+     exec ros2 launch vkblox_examples ventuno_q_full_stack.launch.py ${launch_args[*]}" </dev/null
+}
+
 cmd_shell() {
   local service="${1:-isaac-ros}"
   local cid
@@ -468,6 +586,10 @@ case "${1:-help}" in
   vkblox)
     shift
     cmd_vkblox "$@"
+    ;;
+  full-stack)
+    shift
+    cmd_full_stack "$@"
     ;;
   shell)
     shift

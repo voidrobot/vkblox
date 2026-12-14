@@ -86,3 +86,23 @@ def test_build_rviz_config_nvblox_returns_original_and_vkblox_rewrites_cleanly()
 def test_build_rviz_config_rejects_invalid_backend():
     with pytest.raises(ValueError, match="Unsupported RViz backend"):
         _mod.build_rviz_config_file(str(BASE_RVIZ_CFG), "invalid")
+
+
+def test_ventuno_q_full_stack_launch_syntax_and_required_nodes():
+    launch_path = EXAMPLES_ROOT / "launch" / "ventuno_q_full_stack.launch.py"
+    assert launch_path.exists()
+    source = launch_path.read_text(encoding="utf-8")
+    compile(source, str(launch_path), "exec")
+    for token in (
+        "vkblox_node",
+        "lifecycle_manager",
+        "controller_server",
+        "planner_server",
+        "bt_navigator",
+        "rviz2",
+        "ventuno_q_segmentation",
+        "seg_backend",
+        "launch_qrb_inference",
+        "/npu_segmentation/mask",
+    ):
+        assert token in source, f"Expected '{token}' in ventuno_q_full_stack.launch.py"
