@@ -16,19 +16,13 @@ A **Vulkan 1.2+ Compute** port of NVIDIA `nvblox` for real-time 3D TSDF/ESDF vol
 
 NVIDIA `nvblox` is a GPU-accelerated 3D reconstruction and costmap generation library widely used in autonomous robot navigation, but its CUDA dependency restricts it to NVIDIA GPUs. `vkblox` ports the volumetric mapping core and ROS 2 / Nav2 / RViz2 integration to **Vulkan Compute**, enabling deployment on non-CUDA edge platforms such as the **Arduino VENTUNO Q** (Qualcomm Dragonwing QCS8275 / Adreno A623).
 
+[![vkblox Demo on Arduino VENTUNO Q](https://img.youtube.com/vi/yAOGKR53ovA/maxresdefault.jpg)](https://youtu.be/yAOGKR53ovA)
+
 For background on the underlying 3D reconstruction, dynamic obstacle handling, and navigation concepts, refer to the official NVIDIA resources:
 
 - [NVIDIA Isaac ROS Nvblox Documentation](https://nvidia-isaac-ros.github.io/repositories_and_packages/isaac_ros_nvblox/index.html)
 - [NVIDIA nvblox Repository](https://github.com/nvidia-isaac/nvblox)
 - [Build High-Performance Robotic Applications with NVIDIA Isaac ROS](https://developer.nvidia.com/blog/build-high-performance-robotic-applications-with-nvidia-isaac-ros-developer-preview-3/)
-
----
-
-## Demo
-
-<!-- Replace the placeholders below with recorded YouTube video and GIF captures in docs/media/ -->
-
-- **YouTube Demo**: *Link TBD* — Full onboard autonomous navigation on Arduino VENTUNO Q (`vkblox` + Hexagon NPU segmentation + Nav2 + RViz2) with Isaac Sim 6.2.0.
 
 ---
 
