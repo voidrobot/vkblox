@@ -434,7 +434,10 @@ sensor_msgs::msg::Image depth_mask_overlay_to_ros(
   msg.step = msg.width * 3u;
   msg.data.resize(static_cast<size_t>(msg.step) * static_cast<size_t>(msg.height));
 
-  const float inv_max = (max_depth_m > 1e-4f) ? (1.0f / max_depth_m) : 1.0f;
+  // Upstream nvblox image_masker.cu L157-160: max_depth_display_m = 20.0f,
+  // masked pixel sets red channel to 255 while keeping scaled depth in G/B.
+  const float display_max = (max_depth_m > 1e-4f) ? max_depth_m : 20.0f;
+  const float inv_max = 1.0f / display_max;
   const bool has_mask =
       (mask != nullptr && mask->width == depth.width && mask->height == depth.height);
   const size_t n = static_cast<size_t>(depth.width) * static_cast<size_t>(depth.height);
@@ -448,13 +451,217 @@ sensor_msgs::msg::Image depth_mask_overlay_to_ros(
     const bool masked = has_mask && (mask->data[i] != 0u);
     if (masked) {
       msg.data[i * 3u + 0u] = 255u;
-      msg.data[i * 3u + 1u] = static_cast<uint8_t>(g / 3u);
-      msg.data[i * 3u + 2u] = static_cast<uint8_t>(g / 3u);
+      msg.data[i * 3u + 1u] = g;
+      msg.data[i * 3u + 2u] = g;
     } else {
       msg.data[i * 3u + 0u] = g;
       msg.data[i * 3u + 1u] = g;
       msg.data[i * 3u + 2u] = g;
     }
+  }
+  return msg;
+}
+
+sensor_msgs::msg::Image color_mask_overlay_to_ros(
+    const ColorImage& color,
+    const MaskImage* mask,
+    const std_msgs::msg::Header& header) {
+  sensor_msgs::msg::Image msg{};
+  msg.header = header;
+  msg.width = static_cast<uint32_t>(color.width);
+  msg.height = static_cast<uint32_t>(color.height);
+  msg.encoding = "rgb8";
+  msg.is_bigendian = false;
+  msg.step = msg.width * 3u;
+  msg.data.resize(static_cast<size_t>(msg.step) * static_cast<size_t>(msg.height));
+
+  const bool has_mask =
+      (mask != nullptr && mask->width == color.width && mask->height == color.height);
+  const size_t n = static_cast<size_t>(color.width) * static_cast<size_t>(color.height);
+  for (size_t i = 0; i < n; ++i) {
+    uint8_t r = 0, g = 0, b = 0, a = 255;
+    unpack_rgba8(color.data[i], r, g, b, a);
+    if (has_mask && mask->data[i] != 0u) {
+      r = 255u;
+    }
+    msg.data[i * 3u + 0u] = r;
+    msg.data[i * 3u + 1u] = g;
+    msg.data[i * 3u + 2u] = b;
+  }
+  return msg;
+}
+
+sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(
+    const DepthImage& depth,
+    const Camera& cam,
+    const Transform& T_L_C,
+    const std_msgs::msg::Header& header,
+    float min_depth_m,
+    float max_depth_m,
+    uint32_t stride,
+    const MaskImage* mask,
+    bool only_masked) {
+  sensor_msgs::msg::PointCloud2 msg{};
+  msg.header = header;
+  msg.height = 1u;
+  msg.is_bigendian = false;
+  msg.is_dense = true;
+  msg.point_step = 12u;
+  msg.fields.resize(3);
+  const char* names[3] = {"x", "y", "z"};
+  for (uint32_t i = 0; i < 3u; ++i) {
+    msg.fields[i].name = names[i];
+    msg.fields[i].offset = i * 4u;
+    msg.fields[i].datatype = sensor_msgs::msg::PointField::FLOAT32;
+    msg.fields[i].count = 1u;
+  }
+
+  const uint32_t step = (stride == 0u) ? 1u : stride;
+  const bool has_mask =
+      (mask != nullptr && mask->width == depth.width && mask->height == depth.height);
+  if (only_masked && !has_mask) {
+    msg.width = 0u;
+    msg.row_step = 0u;
+    return msg;
+  }
+
+  std::vector<float> coords;
+  coords.reserve(static_cast<size_t>((depth.width / step) * (depth.height / step)) * 3u);
+  for (uint32_t v = 0; v < depth.height; v += step) {
+    for (uint32_t u = 0; u < depth.width; u += step) {
+      const size_t idx = static_cast<size_t>(v) * depth.width + u;
+      if (only_masked && mask->data[idx] == 0u) {
+        continue;
+      }
+      const float d = depth.data[idx];
+      if (!std::isfinite(d) || d < min_depth_m || d > max_depth_m) {
+        continue;
+      }
+      const Vec3f p_c{
+          (static_cast<float>(u) + 0.5f - cam.cx) * d / cam.fx,
+          (static_cast<float>(v) + 0.5f - cam.cy) * d / cam.fy,
+          d};
+      const Vec3f p_l = T_L_C.transform_point(p_c);
+      coords.push_back(p_l.x);
+      coords.push_back(p_l.y);
+      coords.push_back(p_l.z);
+    }
+  }
+  msg.width = static_cast<uint32_t>(coords.size() / 3u);
+  msg.row_step = msg.width * msg.point_step;
+  msg.data.resize(coords.size() * sizeof(float));
+  if (!coords.empty()) {
+    std::memcpy(msg.data.data(), coords.data(), msg.data.size());
+  }
+  return msg;
+}
+
+visualization_msgs::msg::Marker slice_bounds_to_marker(
+    const EsdfSlice2D& slice,
+    float min_z_m,
+    float max_z_m,
+    const std_msgs::msg::Header& header) {
+  // Match upstream nvblox esdf_slice_bounds Marker: TRIANGLE_LIST translucent planes
+  // at min_z_m (green) and max_z_m (red) with alpha=0.25.
+  visualization_msgs::msg::Marker marker{};
+  marker.header = header;
+  marker.ns = "esdf_slice_bounds";
+  marker.id = 0;
+  marker.type = visualization_msgs::msg::Marker::TRIANGLE_LIST;
+  marker.action = visualization_msgs::msg::Marker::ADD;
+  marker.scale.x = 1.0;
+  marker.scale.y = 1.0;
+  marker.scale.z = 1.0;
+  marker.color.r = 0.0f;
+  marker.color.g = 0.0f;
+  marker.color.b = 0.0f;
+  marker.color.a = 0.25f;
+
+  const double x0 = static_cast<double>(slice.min_x);
+  const double y0 = static_cast<double>(slice.min_y);
+  const double x1 = x0 + static_cast<double>(slice.width) * slice.voxel_size;
+  const double y1 = y0 + static_cast<double>(slice.height) * slice.voxel_size;
+
+  auto add_plane = [&](double z, float r, float g, float b) {
+    auto pt = [&](double x, double y) {
+      geometry_msgs::msg::Point p{};
+      p.x = x;
+      p.y = y;
+      p.z = z;
+      return p;
+    };
+    std_msgs::msg::ColorRGBA col{};
+    col.r = r;
+    col.g = g;
+    col.b = b;
+    col.a = 0.25f;
+    const geometry_msgs::msg::Point p00 = pt(x0, y0);
+    const geometry_msgs::msg::Point p10 = pt(x1, y0);
+    const geometry_msgs::msg::Point p11 = pt(x1, y1);
+    const geometry_msgs::msg::Point p01 = pt(x0, y1);
+    const geometry_msgs::msg::Point tris[6] = {p00, p10, p11, p00, p11, p01};
+    for (const auto& v : tris) {
+      marker.points.push_back(v);
+      marker.colors.push_back(col);
+    }
+  };
+  marker.points.reserve(12);
+  marker.colors.reserve(12);
+  add_plane(static_cast<double>(min_z_m), 0.0f, 1.0f, 0.0f);
+  add_plane(static_cast<double>(max_z_m), 1.0f, 0.0f, 0.0f);
+  return marker;
+}
+
+qublox_msgs::msg::VoxelBlockLayer mesh_blocks_to_voxel_layer(
+    const std::vector<gpu::MeshBlockData>& blocks,
+    float voxel_size_m,
+    float block_size_m,
+    const std_msgs::msg::Header& header,
+    bool use_vertex_color) {
+  qublox_msgs::msg::VoxelBlockLayer msg{};
+  msg.header = header;
+  msg.block_size_m = block_size_m;
+  msg.voxel_size_m = voxel_size_m;
+  msg.clear = false;
+  msg.block_indices.reserve(blocks.size());
+  msg.blocks.reserve(blocks.size());
+
+  for (const auto& b : blocks) {
+    if (b.mesh.vertices.empty()) {
+      continue;
+    }
+    qublox_msgs::msg::Index3D bidx{};
+    bidx.x = b.block_index.x;
+    bidx.y = b.block_index.y;
+    bidx.z = b.block_index.z;
+    msg.block_indices.push_back(bidx);
+
+    qublox_msgs::msg::VoxelBlock vblk{};
+    const size_t step = (b.mesh.vertices.size() > 64u) ? (b.mesh.vertices.size() / 64u) : 1u;
+    for (size_t i = 0; i < b.mesh.vertices.size(); i += step) {
+      geometry_msgs::msg::Point32 p{};
+      p.x = b.mesh.vertices[i].x;
+      p.y = b.mesh.vertices[i].y;
+      p.z = b.mesh.vertices[i].z;
+      vblk.centers.push_back(p);
+
+      std_msgs::msg::ColorRGBA col{};
+      if (use_vertex_color && i < b.mesh.rgba_colors.size()) {
+        uint8_t r = 180, g = 180, b_c = 180, a = 255;
+        unpack_rgba8(b.mesh.rgba_colors[i], r, g, b_c, a);
+        col.r = static_cast<float>(r) / 255.0f;
+        col.g = static_cast<float>(g) / 255.0f;
+        col.b = static_cast<float>(b_c) / 255.0f;
+        col.a = 1.0f;
+      } else {
+        col.r = 0.2f;
+        col.g = 0.8f;
+        col.b = 0.9f;
+        col.a = 1.0f;
+      }
+      vblk.colors.push_back(col);
+    }
+    msg.blocks.push_back(std::move(vblk));
   }
   return msg;
 }

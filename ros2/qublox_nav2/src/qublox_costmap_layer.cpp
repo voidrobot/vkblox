@@ -28,6 +28,9 @@ void QubloxCostmapLayer::onInitialize() {
   node->get_parameter(name_ + ".cost_scaling_factor", cost_scaling_factor_);
   node->get_parameter(name_ + ".convert_to_binary_costmap", convert_to_binary_costmap_);
 
+  default_value_ = nav2_costmap_2d::NO_INFORMATION;
+  matchSize();
+
   sub_slice_ = node->create_subscription<qublox_msgs::msg::DistanceMapSlice>(
       slice_topic_, rclcpp::SensorDataQoS(),
       std::bind(&QubloxCostmapLayer::on_slice, this, std::placeholders::_1));
@@ -46,9 +49,12 @@ void QubloxCostmapLayer::reset() {
 }
 
 void QubloxCostmapLayer::updateBounds(
-    double /*robot_x*/, double /*robot_y*/, double /*robot_yaw*/,
+    double robot_x, double robot_y, double /*robot_yaw*/,
     double* min_x, double* min_y, double* max_x, double* max_y) {
   if (!enabled_) return;
+  if (layered_costmap_->isRolling()) {
+    updateOrigin(robot_x - getSizeInMetersX() / 2.0, robot_y - getSizeInMetersY() / 2.0);
+  }
   std::lock_guard<std::mutex> lock(slice_mutex_);
   if (!latest_slice_ || latest_slice_->width == 0u || latest_slice_->height == 0u) return;
 
@@ -100,7 +106,12 @@ void QubloxCostmapLayer::updateCosts(
       master_grid.mapToWorld(static_cast<unsigned int>(i), static_cast<unsigned int>(j), wx, wy);
 
       float dist = 0.0f;
+      const unsigned int ui = static_cast<unsigned int>(i);
+      const unsigned int uj = static_cast<unsigned int>(j);
       if (!lookup_slice_distance(wx, wy, dist)) {
+        if (ui < size_x_ && uj < size_y_) {
+          setCost(ui, uj, nav2_costmap_2d::NO_INFORMATION);
+        }
         continue;
       }
 
@@ -118,7 +129,10 @@ void QubloxCostmapLayer::updateCosts(
         }
       }
 
-      master_grid.setCost(static_cast<unsigned int>(i), static_cast<unsigned int>(j), cost);
+      if (ui < size_x_ && uj < size_y_) {
+        setCost(ui, uj, cost);
+      }
+      master_grid.setCost(ui, uj, cost);
     }
   }
 }

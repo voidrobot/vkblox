@@ -20,10 +20,12 @@
 #include <visualization_msgs/msg/marker.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 namespace qublox::ros {
 
@@ -96,11 +98,23 @@ class QubloxNode : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_depth_overlay_;
   rclcpp::Publisher<qublox_msgs::msg::Mesh>::SharedPtr pub_mesh_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_mesh_marker_;
+  // Tier 2 subscriber-gated debug/auxiliary publishers (upstream nvblox parity)
+  rclcpp::Publisher<qublox_msgs::msg::VoxelBlockLayer>::SharedPtr pub_color_layer_;
+  rclcpp::Publisher<qublox_msgs::msg::VoxelBlockLayer>::SharedPtr pub_tsdf_layer_;
+  rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_esdf_slice_bounds_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_back_projected_depth_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_dynamic_points_;
+  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_color_overlay_;
+  rclcpp::Publisher<qublox_msgs::msg::DistanceMapSlice>::SharedPtr pub_dynamic_slice_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_static_occ_grid_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_dynamic_occ_grid_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_combined_occ_grid_;
 
   rclcpp::CallbackGroup::SharedPtr cb_group_sensor_;
   rclcpp::CallbackGroup::SharedPtr cb_group_esdf_;
   rclcpp::CallbackGroup::SharedPtr cb_group_mesh_;
   size_t last_mesh_sub_count_ = 0u;
+  std::unordered_set<uint64_t> published_mesh_blocks_;
 
   rclcpp::Service<qublox_msgs::srv::FilePath>::SharedPtr srv_save_ply_;
   rclcpp::TimerBase::SharedPtr timer_esdf_;

@@ -66,7 +66,10 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
 
   vec3 p_l = (vec3(bidx * 8 + ivec3(vc)) + vec3(0.5)) * voxel_size;
   vec3 p_c = transform_c_l(p_l);
-  if (p_c.z < min_d || p_c.z > max_d + trunc_dist) {
+  // Upstream nvblox projective_integrators_common_impl.cuh L43-45:
+  // reject by voxel depth (p_c.z > max_d), NOT by measured depth (d_meas > max_d),
+  // so voxels in [min_d, max_d] along rays hitting distant walls are integrated as free space.
+  if (p_c.z < min_d || p_c.z > max_d) {
     return;
   }
 
@@ -97,7 +100,7 @@ void integrate_voxel(uint slot, ivec3 bidx, uint v_lin) {
     }
     return;
   }
-  if (d_meas < min_d || d_meas > max_d) {
+  if (d_meas < min_d) {
     return;
   }
 

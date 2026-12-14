@@ -97,17 +97,16 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
   EXPECT_EQ(master.getCost(2, 2), nav2_costmap_2d::LETHAL_OBSTACLE);
   EXPECT_EQ(master.getCost(3, 2), nav2_costmap_2d::LETHAL_OBSTACLE);
 
-  const uint8_t expected_inflated = static_cast<uint8_t>(std::lround(
-      static_cast<double>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE - 1) *
-      std::exp(-5.0 * 0.2)));
-  EXPECT_EQ(master.getCost(4, 2), expected_inflated);
+  // Default convert_to_binary_costmap=true matches upstream NvbloxCostmapLayer:
+  // positive ESDF cells clear to FREE_SPACE (including previously LETHAL dynamic obstacles).
+  EXPECT_EQ(master.getCost(4, 2), nav2_costmap_2d::FREE_SPACE);
   EXPECT_EQ(master.getCost(5, 2), nav2_costmap_2d::FREE_SPACE);
-  EXPECT_GT(master.getCost(4, 3), nav2_costmap_2d::FREE_SPACE);
+  EXPECT_EQ(master.getCost(4, 3), nav2_costmap_2d::FREE_SPACE);
 
   // Unknown slice cell must preserve existing cost (100)
   EXPECT_EQ(master.getCost(2, 3), 100);
-  // Existing higher cost (LETHAL_OBSTACLE) must not be overwritten by lower inflated cost
-  EXPECT_EQ(master.getCost(3, 3), nav2_costmap_2d::LETHAL_OBSTACLE);
+  // Cleared dynamic obstacle (dist = 0.2 > 0) must revert from LETHAL_OBSTACLE to FREE_SPACE
+  EXPECT_EQ(master.getCost(3, 3), nav2_costmap_2d::FREE_SPACE);
   // Out-of-slice cells (0, 0) and (8, 8) remain NO_INFORMATION
   EXPECT_EQ(master.getCost(0, 0), nav2_costmap_2d::NO_INFORMATION);
   EXPECT_EQ(master.getCost(8, 8), nav2_costmap_2d::NO_INFORMATION);

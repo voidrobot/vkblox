@@ -75,6 +75,35 @@ sensor_msgs::msg::Image depth_mask_overlay_to_ros(
     const DepthImage& depth,
     const MaskImage* mask,
     const std_msgs::msg::Header& header,
-    float max_depth_m = 7.0f);
+    float max_depth_m = 20.0f);
+
+sensor_msgs::msg::Image color_mask_overlay_to_ros(
+    const ColorImage& color,
+    const MaskImage* mask,
+    const std_msgs::msg::Header& header);
+
+sensor_msgs::msg::PointCloud2 depth_to_pointcloud2(
+    const DepthImage& depth,
+    const Camera& cam,
+    const Transform& T_L_C,
+    const std_msgs::msg::Header& header,
+    float min_depth_m,
+    float max_depth_m,
+    uint32_t stride = 4u,
+    const MaskImage* mask = nullptr,
+    bool only_masked = false);
+
+visualization_msgs::msg::Marker slice_bounds_to_marker(
+    const EsdfSlice2D& slice,
+    float min_z_m,
+    float max_z_m,
+    const std_msgs::msg::Header& header);
+
+qublox_msgs::msg::VoxelBlockLayer mesh_blocks_to_voxel_layer(
+    const std::vector<gpu::MeshBlockData>& blocks,
+    float voxel_size_m,
+    float block_size_m,
+    const std_msgs::msg::Header& header,
+    bool use_vertex_color = true);
 
 }  // namespace qublox::ros
