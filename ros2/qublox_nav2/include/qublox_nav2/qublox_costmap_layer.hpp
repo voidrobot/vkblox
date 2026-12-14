@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+
 #pragma once
 
 #include <nav2_costmap_2d/costmap_layer.hpp>

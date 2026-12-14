@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 void (voidrobot)
+
 """Target-side (or local) qublox_node launch file for Isaac Sim 6.2.0.
 
 Subscribes to Isaac Sim front stereo camera RGB-D streams and the semantic

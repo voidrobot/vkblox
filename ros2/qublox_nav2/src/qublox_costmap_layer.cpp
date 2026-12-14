@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+
 #include "qublox_nav2/qublox_costmap_layer.hpp"
 
 #include <nav2_costmap_2d/cost_values.hpp>

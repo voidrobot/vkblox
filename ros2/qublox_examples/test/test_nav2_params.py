@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 void (voidrobot)
+
 """Deterministic unit tests for shared Nav2 and RViz2 A/B config builders."""
 from __future__ import annotations
 

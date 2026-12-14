@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 void (voidrobot)
+
 """Shared Nav2 and RViz2 config builders for nvblox baseline vs qublox A/B launches.
 
 Loads the single-source carter_nav2.yaml and isaac_sim_warehouse.rviz files and

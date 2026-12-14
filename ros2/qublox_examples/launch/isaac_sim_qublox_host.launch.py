@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 void (voidrobot)
+
 """Host-side Isaac Sim + Nav2 (qublox_nav2) + semantic mask + RViz2 launch file.
 
 Direct counterpart to isaac_sim_nvblox_baseline.launch.py with nvblox swapped

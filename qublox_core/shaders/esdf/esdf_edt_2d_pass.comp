@@ -1,4 +1,6 @@
 #version 450
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
 
 // Exact 2D Separable Squared Euclidean Distance Transform:
 // - axis == 0: 1 thread per row (local_size_x=128), exact forward+backward 1D X pass.

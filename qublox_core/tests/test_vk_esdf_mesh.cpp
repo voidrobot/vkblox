@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+
 #include "qublox/cpu_ref/cpu_integrators.hpp"
 #include "qublox/datasets/rgbd_loader.hpp"
 #include "qublox/gpu/vk_esdf_mesh.hpp"

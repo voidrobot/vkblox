@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+
 #include "qublox_rviz_plugin/qublox_voxel_block_layer_display.hpp"
 
 #include <pluginlib/class_list_macros.hpp>

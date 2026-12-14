@@ -1,4 +1,6 @@
 #version 450
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
 #extension GL_GOOGLE_include_directive : require
 
 #include "common/block_common.glsl"

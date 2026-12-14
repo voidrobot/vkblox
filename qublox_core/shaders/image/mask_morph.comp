@@ -1,4 +1,6 @@
 #version 450
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
 
 // Lightweight CUDA NPP replacement: 2D binary mask dilation (mode=0) or erosion (mode=1).
 // Operates on 32-bit packed uint32_t words (4 pixels/word, Adreno VK_KHR_8bit_storage=NO safe).

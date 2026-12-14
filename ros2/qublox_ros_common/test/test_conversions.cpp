@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+
 #include "qublox_ros_common/conversions.hpp"
 
 #include <gtest/gtest.h>

@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 void (voidrobot)
+# Adapted from NVIDIA isaac_ros_nvblox (Copyright (c) 2022-2026 NVIDIA CORPORATION & AFFILIATES, Apache-2.0).
+
 bt_navigator:
   ros__parameters:
     use_sim_time: True

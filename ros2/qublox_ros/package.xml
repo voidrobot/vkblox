@@ -4,8 +4,10 @@
   <name>qublox_ros</name>
   <version>0.1.0</version>
   <description>ROS 2 composable node wrapping qublox_core Vulkan 3D TSDF/ESDF/Mesh mapping.</description>
-  <maintainer email="void@voidrobot.dev">voidrobot</maintainer>
+  <maintainer email="jjieureka@gmail.com">void (voidrobot)</maintainer>
+  <author email="jjieureka@gmail.com">void (voidrobot)</author>
   <license>Apache-2.0</license>
+  <url type="repository">https://github.com/voidrobot/qublox</url>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

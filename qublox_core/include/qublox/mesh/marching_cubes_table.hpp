@@ -1,4 +1,11 @@
-// Derived from NVIDIA nvblox / ETH Zurich voxblox marching_cubes_table.h (Apache-2.0).
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+//
+// Derived from NVIDIA nvblox (Copyright 2022 NVIDIA CORPORATION, Apache-2.0),
+// ETH Zurich ASL voxblox (Copyright (c) 2016, ETHZ ASL, BSD-3-Clause), and
+// Marching Cubes tables (Copyright (c) 2014 Matthew Klingensmith and Ivan Dryanovski, MIT).
+// Modified for C++20 std::array constexpr storage in qublox::mesh.
+// See NOTICE at the repository root for full upstream license notices.
 #pragma once
 #include <array>
 #include <cstdint>

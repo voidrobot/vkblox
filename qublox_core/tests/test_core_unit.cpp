@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 void (voidrobot)
+
 #include "qublox/core/types.hpp"
 #include "qublox/core/weighting_function.hpp"
 #include "qublox/cpu_ref/cpu_integrators.hpp"

@@ -135,7 +135,7 @@ docker compose -f docker/compose.yaml run --rm dev
 
 ## 6. 라이선스 및 저작권 원칙
 
-- **라이선스**: 원본 `nvblox`와 동일한 **Apache License 2.0**을 채택한다.
-- **저작권 및 고지 준수**:
-  1. `nvblox` 파생 코드가 포함되는 경우 원본 `LICENSE.md`, NVIDIA 및 ETH Zurich 저작권 헤더를 보존하고 변경 내역을 명시한다.
+- **라이선스**: 원본 `nvblox`와 동일한 **Apache License 2.0**([LICENSE](LICENSE))을 채택한다.
+- **저작권 및 출처 고지**: 상세한 원본 저작권 및 제3자 고지 사항은 [NOTICE](NOTICE)를 참조한다.
+  1. `nvblox` / `isaac_ros_nvblox` (NVIDIA CORPORATION, Apache-2.0), `voxblox` (ETHZ ASL, BSD-3-Clause) 및 Marching Cubes 테이블 원저작자(MIT)의 저작권 고지와 변경 내역을 [NOTICE](NOTICE) 및 파생 파일 헤더에 보존한다.
   2. 사전학습 DNN 가중치 바이너리(`.onnx`, `.dlc`, `.bin` 등)는 본 저장소에 포함하지 않는다.

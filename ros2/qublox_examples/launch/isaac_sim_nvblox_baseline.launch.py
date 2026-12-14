@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 void (voidrobot)
+
 """Baseline Isaac Sim + NVIDIA Isaac ROS nvblox + Nav2 + RViz2 launch file.
 
 Uses the upstream nvblox and semantic_label_conversion packages paired with
