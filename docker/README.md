@@ -66,30 +66,61 @@ docker compose -f docker/compose.yaml run --rm \
 
 NVIDIA RTX GPU(Linux 드라이버 `595.58.03+`)와 `nvidia-container-toolkit`이 설치된 호스트에서 사용한다.
 
+### 3.1. 이미지 빌드 및 Pull (최초 1회)
+
 ```bash
-# 1) Isaac ROS 4.6 (ROS 2 Jazzy) 대조 이미지 빌드 및 Isaac Sim 6.2.0 Pull
 docker compose -f docker/compose.yaml --profile isaac-ros build isaac-ros
 docker compose -f docker/compose.yaml --profile sim pull isaac-sim
+```
 
-# 2) 터미널 1: Isaac Sim 6.2.0 기동 (Nova Carter Warehouse + 보행자 자동 로드·재생)
+### 3.2. 2-Stage 시뮬레이션 실행 워크플로우 (권장)
+
+시뮬레이션은 **Stage 1(환경·컨테이너 1회 기동)**과 **Stage 2(환경 리셋 + ROS 서비스 반복 재실행)**의 2단계로 운용한다. 매 테스트마다 Isaac Sim 6.2.0 컨테이너를 재시작하지 않고 두 컨테이너(`isaac-sim`, `isaac-ros`)를 상주 유지한 채 ROS 서비스(`ros2 launch`)만 교체·재실행한다.
+
+#### Stage 1 — 최초 1회: 컨테이너 및 Isaac Sim 환경 상주 기동
+
+```bash
+# 상주 컨테이너(isaac-sim + isaac-ros) 기동 및 Nova Carter Warehouse(+ 보행자) 로드
 export DISPLAY=:0   # 호스트 활성 DISPLAY 번호 확인: ls /tmp/.X11-unix/
-./docker/demo.sh sim
+./docker/demo.sh up
 
-# 3A) 터미널 2 (Baseline): 원본 NVIDIA isaac_ros_nvblox + Nav2 + RViz2 실행
-./docker/demo.sh baseline
+# (선택) Isaac Sim 씬 로딩 완료 로그 확인
+docker compose -f docker/compose.yaml --profile sim logs -f isaac-sim
 
-# 3B) 터미널 2 (qublox 타겟 보드 연동): 타겟 보드 qublox_node 자동 기동 + 호스트 Nav2/RViz2 실행
-# (사전에 타겟 보드에 최신 qublox/를 동기화·빌드해 두어야 한다)
-./docker/demo.sh qublox --target <ssh-host>
+# 최초 ROS 서비스 실행 (아래 중 하나 선택)
+./docker/demo.sh baseline                       # 원본 NVIDIA isaac_ros_nvblox + Nav2 + RViz2
+./docker/demo.sh qublox --target <ssh-host>     # 타겟 보드 qublox_node + 호스트 Nav2/RViz2
+./docker/demo.sh qublox --local                 # 호스트 단독 qublox + Nav2/RViz2
+```
 
-# 3C) 터미널 2 (qublox 호스트 단독 시험, 타겟 보드 없이)
-./docker/demo.sh qublox --local
+#### Stage 2 — 반복 실행: 시뮬레이션 환경만 리셋하고 ROS 서비스 재실행
 
-# 종료 및 컨테이너 정리
+새 테스트를 시작할 때 컨테이너를 내리지 않는다. 기존 ROS 서비스만 종료하고 Isaac Sim의 로봇·보행자·`/clock`을 초기 상태(`t=0`)로 리셋한 뒤, 원하는 ROS 서비스만 다시 실행한다.
+
+```bash
+# 원스톱 실행 (--reset: stop-ros -> reset-sim -> ros2 launch 자동 수행, 빌드 캐시 재사용)
+./docker/demo.sh baseline --reset
+./docker/demo.sh qublox --target <ssh-host> --reset
+./docker/demo.sh qublox --local --reset --rebuild   # 코드 수정 후 재빌드가 필요할 때 --rebuild 추가
+
+# 단계별 수동 제어가 필요할 때:
+./docker/demo.sh stop-ros            # 컨테이너 유지, 내부 ROS launch/RViz2만 종료 (--target <ssh-host> 지정 시 타겟도 종료)
+./docker/demo.sh reset-sim           # Isaac Sim 재시작 없이 SIGUSR1(stop -> play)로 로봇·보행자·/clock 초기화
+./docker/demo.sh baseline            # ROS 서비스만 재실행
+```
+
+### 3.3. 실행 중인 컨테이너 접속 및 전체 종료
+
+```bash
+# 실행 중인 상주 컨테이너에 대화형 bash 접속 (기본값: isaac-ros, 선택: dev | isaac-sim)
+./docker/demo.sh shell
+./docker/demo.sh shell isaac-sim
+
+# 모든 데모 컨테이너 종료 및 제거
 ./docker/demo.sh down
 ```
 
-- `isaac-sim`, `isaac-ros`, `dev` 컨테이너는 모두 `network_mode: host`와 `ros2/qublox_examples/config/fastdds_udp.xml`을 공유하므로, 호스트 내부 컨테이너 간 및 LAN으로 연결된 타겟 보드(`qublox_node`)와 동일한 `ROS_DOMAIN_ID`(기본값 `0`)로 즉시 통신한다.
+- `isaac-sim`, `isaac-ros`, `dev` 컨테이너는 모두 `network_mode: host`와 기본 프로파일 `ros2/qublox_examples/config/fastdds_udp.xml`을 공유하므로, 컨테이너 재시작 없이 호스트 내부 컨테이너 간 통신과 LAN 타겟 보드(`qublox_node`) 통신을 모두 수행한다.
 - Baseline과 `qublox` 런치 파일은 [ros2/qublox_examples/launch/](../ros2/qublox_examples/launch/)에 쌍으로 배치되어 있다:
   - `isaac_sim_nvblox_baseline.launch.py`: 원본 `nvblox_examples_bringup` 기준선 (`mode:=people_segmentation`, `num_cameras:=1`, `navigation:=True`)
   - `isaac_sim_qublox_target.launch.py`: 타겟 보드(또는 로컬) `qublox_node` (`mapping_type:=dynamic`, 사람 마스크 입력 포함)

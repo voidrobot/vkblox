@@ -14,6 +14,8 @@ Intended to run inside nvcr.io/nvidia/isaac-sim:6.2.0 via:
 from __future__ import annotations
 
 import argparse
+import os
+import signal
 import sys
 import time
 
@@ -371,6 +373,21 @@ def main() -> int:
         flush=True,
     )
 
+    pid_file = "/tmp/qublox_sim.pid"
+    seq_file = "/tmp/qublox_sim_reset.seq"
+    reset_seq = 0
+    reset_requested = False
+
+    def _on_sigusr1(_signum: int, _frame: object) -> None:
+        nonlocal reset_requested
+        reset_requested = True
+
+    with open(pid_file, "w", encoding="utf-8") as f:
+        f.write(f"{os.getpid()}\n")
+    with open(seq_file, "w", encoding="utf-8") as f:
+        f.write(f"{reset_seq}\n")
+    signal.signal(signal.SIGUSR1, _on_sigusr1)
+
     if not args.no_autoplay:
         sim_context.play()
         print("[qublox-sim] Timeline playing. Press Ctrl+C or close window to exit.", flush=True)
@@ -378,6 +395,22 @@ def main() -> int:
     try:
         next_wall = time.perf_counter()
         while sim_app.is_running():
+            if reset_requested:
+                reset_requested = False
+                print("[qublox-sim] SIGUSR1 received: resetting simulation (stop -> play)...", flush=True)
+                sim_context.stop()
+                for _ in range(5):
+                    sim_app.update()
+                sim_context.play()
+                sim_app.update()
+                reset_seq += 1
+                with open(seq_file, "w", encoding="utf-8") as f:
+                    f.write(f"{reset_seq}\n")
+                next_wall = time.perf_counter()
+                print(
+                    f"[qublox-sim] Simulation reset #{reset_seq} complete (timeline playing from t=0).",
+                    flush=True,
+                )
             if sim_context.is_playing():
                 sim_context.step(render=True)
                 next_wall += rendering_dt
@@ -393,6 +426,11 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        for path in (pid_file, seq_file):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         sim_context.stop()
         sim_app.close()
 
