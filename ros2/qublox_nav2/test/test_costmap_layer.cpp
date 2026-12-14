@@ -144,4 +144,79 @@ TEST_F(CostmapLayerFixture, BoundsCostsInflationUnknownAndReset) {
   EXPECT_EQ(guard_master.getCost(5, 5), nav2_costmap_2d::NO_INFORMATION);
 }
 
+TEST_F(CostmapLayerFixture, NonBinaryLinearInterpolationAndNonIdentityTf) {
+  rclcpp::NodeOptions opts;
+  opts.parameter_overrides({
+      {"qublox_layer.convert_to_binary_costmap", false},
+      {"qublox_layer.inflation_distance", 0.2},
+      {"qublox_layer.max_obstacle_distance", 0.6},
+      {"qublox_layer.max_cost_value", 252},
+      {"qublox_layer.nav2_costmap_global_frame", "odom"},
+  });
+  auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("test_qublox_nav2_nonbin", opts);
+  tf2_ros::Buffer tf_buffer(node->get_clock());
+  tf_buffer.setUsingDedicatedThread(false);
+
+  // Inject static TF odom -> map with translation (1.0, 0.5) and 0 yaw
+  geometry_msgs::msg::TransformStamped tf_msg;
+  tf_msg.header.stamp = rclcpp::Time(0, 0, RCL_ROS_TIME);
+  tf_msg.header.frame_id = "odom";
+  tf_msg.child_frame_id = "map";
+  tf_msg.transform.translation.x = 1.0;
+  tf_msg.transform.translation.y = 0.5;
+  tf_msg.transform.rotation.w = 1.0;
+  ASSERT_TRUE(tf_buffer.setTransform(tf_msg, "test_authority", true));
+
+  nav2_costmap_2d::LayeredCostmap layered("odom", false, false);
+  layered.resizeMap(10, 10, 0.5, 0.0, 0.0);
+
+  auto layer = std::make_shared<qublox::nav2::QubloxCostmapLayer>();
+  layer->initialize(&layered, "qublox_layer", &tf_buffer, node, nullptr);
+
+  auto pub = node->create_publisher<qublox_msgs::msg::DistanceMapSlice>(
+      "/qublox_node/combined_map_slice", rclcpp::QoS(1));
+  pub->on_activate();
+
+  // 5x1 slice in "map" frame at origin (0.0, 0.0) -> in "odom" frame covers x in [1.0, 3.5), y in [0.5, 1.0)
+  qublox_msgs::msg::DistanceMapSlice slice;
+  slice.header.frame_id = "map";
+  slice.resolution = 0.5f;
+  slice.width = 5;
+  slice.height = 1;
+  slice.origin.x = 0.0;
+  slice.origin.y = 0.0;
+  slice.unknown_value = 1000.0f;
+  slice.data = {0.0f, 0.1f, 0.3f, 0.7f, 1000.0f};
+
+  rclcpp::executors::SingleThreadedExecutor exec;
+  exec.add_node(node->get_node_base_interface());
+  double min_x = 1e6, min_y = 1e6, max_x = -1e6, max_y = -1e6;
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    pub->publish(slice);
+    exec.spin_some(std::chrono::milliseconds(10));
+    layer->updateBounds(0.0, 0.0, 0.0, &min_x, &min_y, &max_x, &max_y);
+    if (min_x < 1e5) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_NEAR(min_x, 1.0, 1e-4);
+  ASSERT_NEAR(min_y, 0.5, 1e-4);
+  ASSERT_NEAR(max_x, 3.5, 1e-4);
+  ASSERT_NEAR(max_y, 1.0, 1e-4);
+
+  nav2_costmap_2d::Costmap2D master(10, 10, 0.5, 0.0, 0.0, nav2_costmap_2d::NO_INFORMATION);
+  master.setCost(6, 1, 77);  // under unknown cell (idx 4) -> must remain 77
+  layer->updateCosts(master, 0, 0, 10, 10);
+
+  // cell (2,1) -> slice (0,0) dist=0.0 -> LETHAL_OBSTACLE (254)
+  EXPECT_EQ(master.getCost(2, 1), nav2_costmap_2d::LETHAL_OBSTACLE);
+  // cell (3,1) -> slice (1,0) dist=0.1 < inflation_distance(0.2) -> INSCRIBED_INFLATED_OBSTACLE (253)
+  EXPECT_EQ(master.getCost(3, 1), nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+  // cell (4,1) -> slice (2,0) dist=0.3 in [0.2, 0.6) -> asymmetric linear (1 - (0.3-0.2)/0.4) * 252 = 189
+  EXPECT_NEAR(static_cast<int>(master.getCost(4, 1)), 189, 2);
+  // cell (5,1) -> slice (3,0) dist=0.7 >= 0.6 -> FREE_SPACE (0)
+  EXPECT_EQ(master.getCost(5, 1), nav2_costmap_2d::FREE_SPACE);
+  // cell (6,1) -> slice (4,0) unknown_value (1000.0) -> preserved (77)
+  EXPECT_EQ(master.getCost(6, 1), 77);
+}
+
 }  // namespace

@@ -257,6 +257,50 @@ void test_1000_frame_stress_and_decay(const qublox::vk::VulkanContext& ctx) {
   expect_true(total_evicted > 0u, "Sliding-window decay evicted old blocks");
 }
 
+void test_independent_pose_color_integration(const qublox::vk::VulkanContext& ctx) {
+  qublox::Camera cam{200.0f, 200.0f, 80.0f, 60.0f, 160, 120};
+  qublox::DepthImage depth(160, 120, 2.0f);
+  qublox::ColorImage color(160, 120, qublox::pack_rgba8(40, 180, 90, 255));
+
+  qublox::gpu::VulkanTsdfMapperConfig gcfg{};
+  gcfg.voxel_size_m = 0.05f;
+  gcfg.integrator.max_integration_distance_m = 4.0f;
+  qublox::gpu::VulkanTsdfMapper mapper(ctx, gcfg);
+
+  const auto T0 = qublox::Transform::identity();
+  mapper.integrate_depth(depth, cam, T0);
+
+  // Move depth integration far away (x = +10m) so last_depth_pose_'s visible blocks no longer overlap T0.
+  qublox::Transform T_far = T0;
+  T_far.t = {10.0f, 0.0f, 0.0f};
+  mapper.integrate_depth(depth, cam, T_far);
+
+  // Now integrate color back at T0 != last_depth_pose_: must recompute visible blocks at T0.
+  const double color_ms = mapper.integrate_color(color, depth, cam, T0);
+  expect_true(color_ms >= 0.0, "Independent-pose integrate_color succeeded");
+
+  qublox::ColorLayer clayer(gcfg.voxel_size_m);
+  mapper.download_color_layer(clayer);
+  size_t colored_voxels_at_origin = 0;
+  for (const auto& bidx : clayer.get_all_block_indices()) {
+    // Only count blocks near x == 0 (T0), not x == 10m (T_far).
+    if (std::abs(bidx.x) > 5) continue;
+    const auto* blk = clayer.get_block(bidx);
+    if (!blk) continue;
+    for (const auto& v : blk->voxels) {
+      if (v.weight > 0.0f) {
+        const uint8_t g = static_cast<uint8_t>((v.rgba_packed >> 8u) & 0xFFu);
+        expect_true(g >= 170u && g <= 190u, "Color voxel green channel matches input ~180");
+        ++colored_voxels_at_origin;
+      }
+    }
+  }
+  expect_true(colored_voxels_at_origin > 100u,
+              "Independent-pose integrate_color populated >100 color voxels at T0 (x~0)");
+  std::cout << "[PASS] test_independent_pose_color_integration (ms=" << color_ms
+            << ", colored_voxels_at_origin=" << colored_voxels_at_origin << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -273,6 +317,7 @@ int main() {
     test_gpu_vs_cpu_synthetic_plane(ctx);
     test_gpu_vs_cpu_3dmatch(ctx);
     test_1000_frame_stress_and_decay(ctx);
+    test_independent_pose_color_integration(ctx);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";

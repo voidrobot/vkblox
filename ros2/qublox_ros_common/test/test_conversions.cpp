@@ -291,4 +291,91 @@ TEST(QubloxConversions, BinaryOccupancyPointCloudAndVoxelBlocks) {
   EXPECT_EQ(wmsg.blocks[0].triangles[4], 3);
 }
 
+TEST(QubloxConversions, PointCloudsOverlaysAndVoxelLayers) {
+  std_msgs::msg::Header hdr{};
+  hdr.frame_id = "odom";
+
+  // 1. slice_to_pointcloud2 skips unknown_value and emits XYZI for observed cells
+  qublox::EsdfSlice2D slice{};
+  slice.min_x = 1.0f;
+  slice.min_y = 2.0f;
+  slice.voxel_size = 0.5f;
+  slice.width = 2;
+  slice.height = 2;
+  slice.distances = {0.0f, qublox::kEsdfUnknownDistanceOptimistic, 0.75f, -0.1f};
+  const auto spc = qublox::ros::slice_to_pointcloud2(
+      slice, hdr, 0.25f, qublox::kEsdfUnknownDistanceOptimistic);
+  EXPECT_EQ(spc.width, 3u);
+  EXPECT_EQ(spc.height, 1u);
+  EXPECT_EQ(spc.fields.size(), 4u);
+  float x0 = 0.0f, y0 = 0.0f, z0 = 0.0f, i0 = 0.0f;
+  std::memcpy(&x0, spc.data.data() + 0, 4);
+  std::memcpy(&y0, spc.data.data() + 4, 4);
+  std::memcpy(&z0, spc.data.data() + 8, 4);
+  std::memcpy(&i0, spc.data.data() + 12, 4);
+  EXPECT_NEAR(x0, 1.25f, 1e-4f);
+  EXPECT_NEAR(y0, 2.25f, 1e-4f);
+  EXPECT_NEAR(z0, 0.25f, 1e-4f);
+  EXPECT_NEAR(i0, 0.0f, 1e-4f);
+
+  // 2. depth_to_pointcloud2 with valid, out-of-range, NaN, and mask filtering
+  qublox::DepthImage depth(4, 2, 2.0f);
+  depth.at(0, 0) = 0.05f;                                      // below min_depth (0.1)
+  depth.at(1, 0) = 10.0f;                                      // above max_depth (5.0)
+  depth.at(2, 0) = std::numeric_limits<float>::quiet_NaN();    // NaN
+  qublox::MaskImage mask(4, 2, 0u);
+  mask.at(3, 0) = 255u;
+  mask.at(1, 1) = 255u;
+  qublox::Camera cam{100.0f, 100.0f, 2.0f, 1.0f, 4, 2};
+  const auto pc_all = qublox::ros::depth_to_pointcloud2(
+      depth, cam, qublox::Transform::identity(), hdr, 0.1f, 5.0f, 1u, &mask, false);
+  EXPECT_EQ(pc_all.width, 5u);
+  const auto pc_masked = qublox::ros::depth_to_pointcloud2(
+      depth, cam, qublox::Transform::identity(), hdr, 0.1f, 5.0f, 1u, &mask, true);
+  EXPECT_EQ(pc_masked.width, 2u);
+
+  // 3. depth_mask_overlay_to_ros & color_mask_overlay_to_ros
+  const auto dov = qublox::ros::depth_mask_overlay_to_ros(depth, &mask, hdr, 5.0f);
+  EXPECT_EQ(dov.encoding, "rgb8");
+  EXPECT_EQ(dov.width, 4u);
+  EXPECT_EQ(dov.height, 2u);
+  // Masked pixel (3,0) must have high red channel
+  EXPECT_GT(dov.data[3 * 3 + 0], 150u);
+
+  qublox::ColorImage color(4, 2, qublox::pack_rgba8(40, 80, 120, 255));
+  const auto cov = qublox::ros::color_mask_overlay_to_ros(color, &mask, hdr);
+  EXPECT_EQ(cov.encoding, "rgb8");
+  EXPECT_EQ(cov.width, 4u);
+  EXPECT_EQ(cov.height, 2u);
+  // Unmasked pixel (0,0) preserves original RGB; masked pixel (3,0) is red-tinted
+  EXPECT_EQ(cov.data[0], 40u);
+  EXPECT_EQ(cov.data[1], 80u);
+  EXPECT_EQ(cov.data[2], 120u);
+  EXPECT_GT(cov.data[3 * 3 + 0], cov.data[0]);
+
+  // 4. mesh_blocks_to_voxel_layer (color vs tsdf mode)
+  qublox::gpu::MeshBlockData blk{};
+  blk.block_index = {1, 2, 0};
+  blk.mesh.vertices = {{0.45f, 0.85f, 0.05f}, {0.46f, 0.86f, 0.05f}, {0.55f, 0.85f, 0.05f}};
+  blk.mesh.rgba_colors = {0xFF336699u, 0xFF336699u, 0xFF112233u};
+  const auto vcolor = qublox::ros::mesh_blocks_to_voxel_layer({blk}, 0.05f, 0.4f, hdr, true);
+  ASSERT_EQ(vcolor.blocks.size(), 1u);
+  EXPECT_GE(vcolor.blocks[0].centers.size(), 2u);
+  EXPECT_NEAR(vcolor.blocks[0].colors[0].r, 0x99 / 255.0f, 1e-3f);
+  EXPECT_NEAR(vcolor.blocks[0].colors[0].g, 0x66 / 255.0f, 1e-3f);
+  EXPECT_NEAR(vcolor.blocks[0].colors[0].b, 0x33 / 255.0f, 1e-3f);
+  const auto vtsdf = qublox::ros::mesh_blocks_to_voxel_layer({blk}, 0.05f, 0.4f, hdr, false);
+  ASSERT_EQ(vtsdf.blocks.size(), 1u);
+  EXPECT_NEAR(vtsdf.blocks[0].colors[0].r, 0.2f, 1e-3f);
+  EXPECT_NEAR(vtsdf.blocks[0].colors[0].g, 0.8f, 1e-3f);
+  EXPECT_NEAR(vtsdf.blocks[0].colors[0].b, 0.9f, 1e-3f);
+
+  // 5. slice_bounds_to_marker (upstream nvblox TRIANGLE_LIST: 2 planes = 12 vertices) & dynamic_points_to_esdf_pointcloud2
+  const auto bmk = qublox::ros::slice_bounds_to_marker(slice, 0.0f, 1.0f, hdr);
+  EXPECT_EQ(bmk.type, visualization_msgs::msg::Marker::TRIANGLE_LIST);
+  EXPECT_EQ(bmk.points.size(), 12u);
+  const auto dpc = qublox::ros::dynamic_points_to_esdf_pointcloud2({{1.0f, 2.0f, 0.5f}}, hdr, 0.09f);
+  EXPECT_EQ(dpc.width, 1u);
+}
+
 }  // namespace

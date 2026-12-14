@@ -107,11 +107,19 @@ void test_gpu_vs_cpu_esdf_plane(const qublox::vk::VulkanContext& ctx) {
   expect_true(max_err_2d < 0.055, "2D ESDF max error <= 1 voxel");
 
   // Also test GPU Marching Cubes on the exact same plane!
-  qublox::gpu::VulkanMeshExtractor mesh_ext(ctx, 4096u, 262144u);
+  // Start with a tiny initial triangle capacity (64) to exercise dynamic triangle buffer growth,
+  // and enable weld_vertices=true to verify shared-vertex deduplication.
+  qublox::gpu::VulkanMeshExtractor mesh_ext(ctx, 4096u, 64u);
   qublox::io::TriangleMesh mesh{};
-  const auto mstats = mesh_ext.extract_mesh(mapper, mesh);
+  const auto mstats = mesh_ext.extract_mesh(mapper, mesh, 1e-4f, true);
 
   expect_true(mstats.total_triangles > 500u, "Plane mesh has > 500 triangles");
+  expect_true(mesh.indices.size() == mstats.total_triangles * 3u,
+              "Welded mesh index count equals total_triangles * 3");
+  expect_true(mesh.vertices.size() < mesh.indices.size(),
+              "Vertex welding deduplicates shared vertices (vertices < indices)");
+  expect_true(mesh.num_triangles() == mstats.total_triangles,
+              "Welded mesh num_triangles matches total_triangles after dynamic buffer growth");
   float max_z_dev = 0.0f;
   for (size_t i = 0; i < mesh.vertices.size(); ++i) {
     const auto& p = mesh.vertices[i];

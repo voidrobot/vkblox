@@ -67,4 +67,12 @@ install(DIRECTORY include/
   DESTINATION include
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_qublox_node test/test_qublox_node.cpp)
+  if(TARGET test_qublox_node)
+    target_link_libraries(test_qublox_node qublox_ros_lib)
+  endif()
+endif()
+
 ament_package()

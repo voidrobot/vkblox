@@ -60,16 +60,21 @@ void test_tsdf_decay_and_lidar_parity(const qublox::vk::VulkanContext& ctx) {
   const uint32_t blocks_before = mapper.active_block_count();
   expect_true(blocks_before > 0u, "TSDF mapper allocated blocks before decay");
 
-  // Verify exclude_last_view protects recently observed blocks
-  const uint32_t evicted_protected = mapper.decay_tsdf(0.5f, 0.2f, true, 10u);
-  expect_true(evicted_protected == 0u, "decay_tsdf(exclude_frames=10) must protect current-view blocks");
-
-  // Decay with exclude_frames=0 to force eviction
-  uint32_t evicted_count = 0u;
-  for (int iter = 0; iter < 5 && evicted_count == 0u; ++iter) {
-    evicted_count += mapper.decay_tsdf(0.5f, 0.2f, true, 0u);
+  // Verify exclude_last_view protects recently observed blocks even across 12 repeated decay calls
+  uint32_t evicted_protected = 0u;
+  for (int iter = 0; iter < 12; ++iter) {
+    evicted_protected += mapper.decay_tsdf(0.5f, 0.02f, true, 10u);
   }
-  expect_true(evicted_count > 0u, "decay_tsdf(exclude_frames=0) must evict fully decayed blocks");
+  expect_true(evicted_protected == 0u, "decay_tsdf(exclude_frames=10) x12 must protect current-view blocks");
+
+  // Decay with exclude_frames=0 and threshold=0.02 (well below initial weight ~0.25):
+  // requires actual exponential decay (decay_factor=0.5) to evict all blocks.
+  uint32_t evicted_count = 0u;
+  for (int iter = 0; iter < 12; ++iter) {
+    evicted_count += mapper.decay_tsdf(0.5f, 0.02f, true, 0u);
+  }
+  expect_true(evicted_count == blocks_before,
+              "decay_tsdf(0.5, 0.02, exclude=0) x12 must evict all blocks via exponential decay");
 
   // Consume cleared block indices
   const auto cleared_indices = mapper.consume_cleared_block_indices();
@@ -280,6 +285,16 @@ void test_dynamic_ghost_suppression_and_esdf(const qublox::vk::VulkanContext& ct
     if (d >= 0.0f && d < 1e-3f) ++zero_cells_dyn;
   }
   expect_true(zero_cells_dyn > 10u, "Fast 2D slice detects dynamic obstacle cells at distance == 0");
+
+  // Verify extract_dynamic_occupied_points returns non-empty 3D points near z=1.5m
+  std::vector<qublox::Vec3f> dyn_pts;
+  dyn_layer.extract_dynamic_occupied_points(mapper, dyn_pts);
+  expect_true(!dyn_pts.empty(), "extract_dynamic_occupied_points returns non-empty points");
+  size_t near_obstacle = 0;
+  for (const auto& p : dyn_pts) {
+    if (p.z > 1.2f && p.z < 1.8f) ++near_obstacle;
+  }
+  expect_true(near_obstacle > 0u, "Extracted dynamic occupied points lie near z=1.5m obstacle");
 
   std::cout << std::fixed << std::setprecision(3);
   std::cout << "[PASS] test_dynamic_ghost_suppression_and_esdf (hc_freespace=" << hc_freespace

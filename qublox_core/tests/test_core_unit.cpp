@@ -381,6 +381,39 @@ void test_dmabuf_error_paths() {
   std::cout << "[PASS] test_dmabuf_error_paths\n";
 }
 
+void test_3dmatch_and_matrix_loaders() {
+  const auto tmp = std::filesystem::temp_directory_path() / "qublox_test_3dmatch";
+  std::filesystem::remove_all(tmp);
+  std::filesystem::create_directories(tmp / "seq-01");
+
+  // 1. Missing directory throws
+  expect_throws([&]() { qublox::datasets::ThreeDMatchLoader loader(tmp / "nonexistent"); },
+                "Missing 3DMatch directory throws");
+
+  // 2. Missing camera-intrinsics.txt throws
+  expect_throws([&]() { qublox::datasets::ThreeDMatchLoader loader(tmp); },
+                "Missing camera-intrinsics.txt throws");
+
+  // 3. Valid camera-intrinsics.txt + empty seq-01 throws (no frames)
+  {
+    std::ofstream out(tmp / "camera-intrinsics.txt");
+    out << "525.0 0.0 319.5\n0.0 525.0 239.5\n0.0 0.0 1.0\n";
+  }
+  expect_throws([&]() { qublox::datasets::ThreeDMatchLoader loader(tmp); },
+                "Empty 3DMatch sequence throws");
+
+  // 4. Malformed camera-intrinsics.txt throws
+  {
+    std::ofstream out(tmp / "camera-intrinsics.txt");
+    out << "525.0 0.0\n";
+  }
+  expect_throws([&]() { qublox::datasets::ThreeDMatchLoader loader(tmp); },
+                "Malformed camera-intrinsics.txt throws");
+
+  std::filesystem::remove_all(tmp);
+  std::cout << "[PASS] test_3dmatch_and_matrix_loaders\n";
+}
+
 }  // namespace
 
 int main() {
@@ -390,6 +423,7 @@ int main() {
     test_tum_loader_and_error_paths();
     test_ply_writer_exact_output();
     test_dmabuf_error_paths();
+    test_3dmatch_and_matrix_loaders();
     return 0;
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";

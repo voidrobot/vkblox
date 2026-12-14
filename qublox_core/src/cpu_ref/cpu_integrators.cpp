@@ -530,9 +530,9 @@ EsdfSlice2D extract_esdf_slice_2d(
   }
 
   int32_t min_bx = block_indices.front().x;
-  int32_t max_bx = block_indices.front().x;
+  int32_t max_bx = min_bx;
   int32_t min_by = block_indices.front().y;
-  int32_t max_by = block_indices.front().y;
+  int32_t max_by = min_by;
   for (const auto& b : block_indices) {
     min_bx = std::min(min_bx, b.x);
     max_bx = std::max(max_bx, b.x);
