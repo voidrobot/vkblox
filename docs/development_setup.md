@@ -205,13 +205,19 @@ ssh ventuno-q 'ctest --test-dir /home/arduino/workspace/vkblox/build_ros2/vkblox
 
 Both the host containers and the target launch script use FastDDS over UDP with the shared profile [`ros2/vkblox_examples/config/fastdds_udp.xml`](../ros2/vkblox_examples/config/fastdds_udp.xml) (`RMW_IMPLEMENTATION=rmw_fastrtps_cpp`).
 
-For high-rate RGB-D and 3D mesh streaming over LAN, increase the Linux UDP socket buffer limits on both the Host PC and the target board if you observe dropped frames or `IpReasmFails`:
+For high-rate RGB-D (`640×400` RGB = `768 KB`, Depth = `1,024 KB` per frame) and 3D mesh streaming over LAN, **persistently** increase the Linux UDP socket buffer limits on both the Host PC and the target board. With the Linux default (`net.core.rmem_max = 212992`, 208 KB), even a single RGB-D frame overflows the receive buffer (`netstat -su` → `receive buffer errors`), triggering a FastDDS `RELIABLE` retransmission storm (`~95–100 MB/s` LAN saturation and `0 Hz` RGB stalls):
 
 ```bash
-sudo sysctl -w net.core.rmem_max=26214400 net.core.rmem_default=26214400
+sudo tee /etc/sysctl.d/99-vkblox-dds.conf >/dev/null <<'EOF'
+net.core.rmem_max=26214400
+net.core.rmem_default=4194304
+net.core.wmem_max=26214400
+net.core.wmem_default=4194304
+EOF
+sudo sysctl --system
 ```
 
-Verify that both machines share the same `ROS_DOMAIN_ID` (default `0`) and that UDP ports `7400–7500` are not blocked by a local firewall.
+Verify that both machines report `net.core.rmem_max = 26214400`, share the same `ROS_DOMAIN_ID` (default `0`), and that UDP ports `7400–7500` are not blocked by a local firewall.
 
 ---
 

@@ -110,7 +110,7 @@ stop_ros_on_target() {
     return 0
   fi
   ssh -o BatchMode=yes -o ConnectTimeout=5 "${target_host}" \
-    "pkill -f '[v]kblox_node|[i]saac_sim_vkblox_target.launch.py|[v]entuno_q_full_stack.launch.py|[f]ront_cam_rgb_to_optical_tf|[m]ap_to_odom_static_tf|[s]egmentation_node|[c]omponent_container|[r]viz2|[b]t_navigator|[c]ontroller_server|[p]lanner_server|[b]ehavior_server|[s]moother_server|[w]aypoint_follower|[v]elocity_smoother|[c]ollision_monitor|[d]ocking_server|[l]ifecycle_manager' 2>/dev/null || true" \
+    "PAT='[v]kblox_node|[i]saac_sim_vkblox_target.launch.py|[v]entuno_q_full_stack.launch.py|[f]ront_cam_rgb_to_optical_tf|[m]ap_to_odom_static_tf|[s]egmentation_node|[c]omponent_container|[r]viz2|[b]t_navigator|[c]ontroller_server|[p]lanner_server|[b]ehavior_server|[s]moother_server|[w]aypoint_follower|[v]elocity_smoother|[c]ollision_monitor|[d]ocking_server|[l]ifecycle_manager'; pkill -TERM -f \"\${PAT}\" 2>/dev/null || true; sleep 1; pkill -KILL -f \"\${PAT}\" 2>/dev/null || true" \
     </dev/null >/dev/null 2>&1 || true
 }
 

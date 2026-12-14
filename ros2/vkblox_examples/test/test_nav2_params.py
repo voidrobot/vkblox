@@ -94,8 +94,10 @@ def test_ventuno_q_full_stack_launch_syntax_and_required_nodes():
     source = launch_path.read_text(encoding="utf-8")
     compile(source, str(launch_path), "exec")
     for token in (
-        "vkblox_node",
-        "lifecycle_manager",
+        "component_container_mt",
+        "use_intra_process_comms",
+        "vkblox::ros::VkbloxNode",
+        "nav2_lifecycle_manager::LifecycleManager",
         "controller_server",
         "planner_server",
         "bt_navigator",
