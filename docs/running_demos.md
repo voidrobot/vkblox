@@ -1,8 +1,16 @@
 # Running the Demo
 
-Run **Isaac Sim 6.2.0** on the Host PC and the full autonomous navigation stack (`vkblox` + Hexagon NPU segmentation + Nav2 + RViz2) directly on the **Arduino VENTUNO Q** using [`ventuno_q_full_stack.launch.py`](../ros2/vkblox_examples/launch/ventuno_q_full_stack.launch.py).
+This demo runs in a **Hardware-in-the-Loop (HIL)** configuration over a **wired Gigabit Ethernet (1 GbE) LAN**:
 
-Complete [`development_setup.md`](development_setup.md) first.
+- **Host PC** — Simulates the virtual robot (Nova Carter), warehouse environment, walking pedestrians, and RGB-D sensors in **NVIDIA Isaac Sim 6.2.0**.
+- **Arduino VENTUNO Q** — Executes the entire onboard autonomy stack natively via [`ventuno_q_full_stack.launch.py`](../ros2/vkblox_examples/launch/ventuno_q_full_stack.launch.py), including Vulkan 3D TSDF/ESDF mapping (`vkblox`), Hexagon NPU pedestrian segmentation, the **Nav2** navigation stack, and **RViz2** on the board's monitor.
+
+> [!IMPORTANT]
+> Connect the Host PC and Arduino VENTUNO Q over **wired Gigabit Ethernet (1 GbE)** on the same local network. Wi-Fi is not recommended due to high-rate RGB-D streaming bandwidth and latency.
+
+![Hardware-in-the-Loop Demo Architecture](images/hil_demo_setup.svg)
+
+Complete [`development_setup.md`](development_setup.md) before running the commands below.
 
 ---
 

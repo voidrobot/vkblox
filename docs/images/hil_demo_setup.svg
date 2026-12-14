@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" width="960" height="390" font-family="'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#008184"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#D97706"/>
+    </marker>
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="108%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect x="0" y="0" width="960" height="390" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- ==================== LEFT: HOST PC ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="28" y="28" width="290" height="334" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+    <!-- Header -->
+    <path d="M 28 40 Q 28 28 40 28 L 306 28 Q 318 28 318 40 L 318 82 L 28 82 Z" fill="#1E293B"/>
+    <text x="46" y="53" fill="#FFFFFF" font-size="15" font-weight="700" letter-spacing="0.4">HOST PC</text>
+    <text x="46" y="71" fill="#94A3B8" font-size="11.5" font-weight="500">x86_64 · NVIDIA RTX GPU</text>
+  </g>
+
+  <!-- Host Role Badge -->
+  <rect x="46" y="98" width="176" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="134" y="114" text-anchor="middle" fill="#334155" font-size="11" font-weight="600">VIRTUAL ROBOT &amp; WORLD</text>
+
+  <!-- Isaac Sim Block -->
+  <rect x="46" y="136" width="254" height="148" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="62" y="162" fill="#0F172A" font-size="14" font-weight="700">NVIDIA Isaac Sim 6.2.0</text>
+  <line x1="62" y1="173" x2="284" y2="173" stroke="#E2E8F0" stroke-width="1"/>
+
+  <circle cx="68" cy="195" r="3" fill="#008184"/>
+  <text x="79" y="199" fill="#334155" font-size="12">Nova Carter robot &amp; warehouse</text>
+
+  <circle cx="68" cy="219" r="3" fill="#008184"/>
+  <text x="79" y="223" fill="#334155" font-size="12">Simulated RGB-D camera &amp; odom</text>
+
+  <circle cx="68" cy="243" r="3" fill="#008184"/>
+  <text x="79" y="247" fill="#334155" font-size="12">Dynamic walking pedestrians</text>
+
+  <circle cx="68" cy="267" r="3" fill="#008184"/>
+  <text x="79" y="271" fill="#334155" font-size="12">Built-in ROS 2 Bridge (FastDDS)</text>
+
+  <!-- Host Footer Note -->
+  <rect x="46" y="298" width="254" height="46" rx="8" fill="#FEFCE8" stroke="#FDE68A" stroke-width="1"/>
+  <text x="173" y="317" text-anchor="middle" fill="#92400E" font-size="11.5" font-weight="600">Simulation Only</text>
+  <text x="173" y="333" text-anchor="middle" fill="#A16207" font-size="11">No host-side perception or Nav2</text>
+
+  <!-- ==================== CENTER: GIGABIT ETHERNET ==================== -->
+  <!-- Forward Arrow: Sensors (Host -> Target) -->
+  <line x1="322" y1="142" x2="528" y2="142" stroke="#008184" stroke-width="2.5" marker-end="url(#arrow-teal)"/>
+  <text x="428" y="116" text-anchor="middle" fill="#006669" font-size="11.5" font-weight="700">Sensor &amp; State Streams</text>
+  <text x="428" y="131" text-anchor="middle" fill="#475569" font-size="10.5">RGB-D · Odometry · TF · Clock</text>
+
+  <!-- Gigabit Ethernet Pill -->
+  <g filter="url(#card-shadow)">
+    <rect x="344" y="168" width="168" height="60" rx="10" fill="#FFFFFF" stroke="#008184" stroke-width="1.8"/>
+    <text x="428" y="193" text-anchor="middle" fill="#008184" font-size="12.5" font-weight="700">1 GbE Wired LAN</text>
+    <text x="428" y="212" text-anchor="middle" fill="#475569" font-size="11" font-weight="500">ROS 2 · FastDDS UDP</text>
+  </g>
+
+  <!-- Reverse Arrow: Velocity Commands (Target -> Host) -->
+  <line x1="534" y1="256" x2="328" y2="256" stroke="#D97706" stroke-width="2.5" marker-end="url(#arrow-amber)"/>
+  <text x="428" y="276" text-anchor="middle" fill="#B45309" font-size="11.5" font-weight="700">Drive Commands</text>
+  <text x="428" y="291" text-anchor="middle" fill="#475569" font-size="10.5">Velocity Control (cmd_vel)</text>
+
+  <!-- ==================== RIGHT: ARDUINO VENTUNO Q ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="538" y="28" width="394" height="334" rx="12" fill="#FFFFFF" stroke="#008184" stroke-width="1.8"/>
+    <!-- Header -->
+    <path d="M 538 40 Q 538 28 550 28 L 920 28 Q 932 28 932 40 L 932 82 L 538 82 Z" fill="#008184"/>
+    <text x="556" y="53" fill="#FFFFFF" font-size="15" font-weight="700" letter-spacing="0.4">ARDUINO VENTUNO Q</text>
+    <text x="556" y="71" fill="#CCFBF1" font-size="11.5" font-weight="500">Qualcomm Dragonwing QCS8275 · Full Onboard Stack</text>
+  </g>
+
+  <!-- Target Role Badge -->
+  <rect x="556" y="98" width="218" height="24" rx="12" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1"/>
+  <text x="665" y="114" text-anchor="middle" fill="#0F766E" font-size="11" font-weight="600">ONBOARD AUTONOMY &amp; UI</text>
+
+  <!-- Module 1: Perception (GPU + NPU) -->
+  <rect x="556" y="132" width="358" height="82" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="572" y="153" fill="#0F172A" font-size="13" font-weight="700">3D Perception &amp; Mapping</text>
+  <!-- GPU Sub-pill -->
+  <rect x="572" y="163" width="160" height="40" rx="6" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/>
+  <text x="582" y="180" fill="#008184" font-size="11.5" font-weight="700">vkblox (Adreno GPU)</text>
+  <text x="582" y="195" fill="#475569" font-size="10.5">Vulkan TSDF · ESDF · Mesh</text>
+  <!-- NPU Sub-pill -->
+  <rect x="742" y="163" width="160" height="40" rx="6" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/>
+  <text x="752" y="180" fill="#008184" font-size="11.5" font-weight="700">YOLOv8n-seg (NPU)</text>
+  <text x="752" y="195" fill="#475569" font-size="10.5">Hexagon HTP · People Mask</text>
+
+  <!-- Module 2: Nav2 -->
+  <rect x="556" y="224" width="358" height="54" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="572" y="246" fill="#0F172A" font-size="13" font-weight="700">Navigation Stack (Nav2)</text>
+  <text x="572" y="265" fill="#475569" font-size="11.5">3D-to-2D Costmap Layer · Hybrid-A* Planner · Controller</text>
+
+  <!-- Module 3: Local RViz2 / Peripherals -->
+  <rect x="556" y="288" width="358" height="58" rx="9" fill="#F0FDFA" stroke="#5EEAD4" stroke-width="1.2"/>
+  <text x="572" y="310" fill="#0F172A" font-size="13" font-weight="700">Operator Interface (RViz2)</text>
+  <text x="572" y="329" fill="#0F766E" font-size="11.5">Direct HDMI Monitor + Keyboard &amp; Mouse · 2D Goal Pose</text>
+</svg>

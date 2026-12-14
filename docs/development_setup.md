@@ -21,7 +21,9 @@ cd vkblox
 ```bash
 sudo apt-get update && sudo apt-get install -y \
   build-essential cmake libvulkan-dev vulkan-tools glslang-tools \
+  libtensorflow-lite-qcom-dev qairt-headers qairt-libs \
   python3-colcon-common-extensions \
+  ros-jazzy-ament-cmake-gtest \
   ros-jazzy-rclcpp ros-jazzy-rclcpp-components \
   ros-jazzy-sensor-msgs ros-jazzy-geometry-msgs \
   ros-jazzy-nav-msgs ros-jazzy-visualization-msgs \
@@ -33,12 +35,14 @@ sudo apt-get update && sudo apt-get install -y \
 > [!NOTE]
 > Install `ros-jazzy-navigation2` and `ros-jazzy-nav2-common` (not `ros-jazzy-nav2-bringup`) to avoid Gazebo / `libasound2t64` package conflicts on the Arduino BSP.
 
-### 1.3. Place the Segmentation Model
+### 1.3. Download the Segmentation Model
 
-Place the `YOLOv8n-seg` INT8 TFLite model on the board:
+Download the pre-quantized `YOLOv8n-seg` INT8 TFLite model from [EdgeFirst/yolov8-seg](https://huggingface.co/EdgeFirst/yolov8-seg) (Hugging Face):
 
-```text
-/home/arduino/models/yolov8n-seg-int8.tflite
+```bash
+mkdir -p ~/models
+curl -fL -o ~/models/yolov8n-seg-int8.tflite \
+  https://huggingface.co/EdgeFirst/yolov8-seg/resolve/main/tflite/yolov8n-seg-int8.tflite
 ```
 
 ### 1.4. Build and Verify
@@ -89,44 +93,3 @@ EOF
 sudo sysctl --system
 ```
 
----
-
-## 4. Optional: Standalone `vkblox_core` Build (No ROS 2)
-
-`vkblox_core/` has no ROS 2 dependency and builds on any Linux machine with Vulkan 1.2+:
-
-```bash
-sudo apt-get update && sudo apt-get install -y \
-  build-essential cmake libvulkan-dev vulkan-tools glslang-tools
-
-cmake -S vkblox_core -B build/vkblox_core -DCMAKE_BUILD_TYPE=Release
-cmake --build build/vkblox_core -j"$(nproc)"
-ctest --test-dir build/vkblox_core --output-on-failure
-```
-
----
-
-## 5. Optional: Host Docker Dev Container
-
-To build and test all ROS 2 packages in Docker on the Host PC without installing native ROS 2:
-
-```bash
-docker compose -f docker/compose.yaml build dev
-docker compose -f docker/compose.yaml run --rm dev bash -c "
-  source /opt/ros/jazzy/setup.bash &&
-  colcon --log-base /tmp/log_colcon build \
-    --base-paths /workspace/vkblox \
-    --build-base /tmp/build_colcon \
-    --install-base /tmp/install_colcon \
-    --cmake-args -DCMAKE_BUILD_TYPE=Release &&
-  VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
-    ctest --test-dir /tmp/build_colcon/vkblox_core --output-on-failure
-"
-```
-
-To remove Docker containers and images on the Host PC:
-
-```bash
-docker compose -f docker/compose.yaml --profile sim down -v --remove-orphans
-docker rmi vkblox-dev:jazzy nvcr.io/nvidia/isaac-sim:6.2.0 2>/dev/null || true
-```
