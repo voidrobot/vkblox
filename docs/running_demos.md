@@ -216,15 +216,13 @@ docker compose -f docker/compose.yaml run --rm \
 
 ## 5. External NPU Segmentation (BYOW)
 
-`vkblox` does not bundle DNN weights or NPU inference runtimes (QNN/ONNX). To connect an external 2D semantic segmentation node (for example, running on the Qualcomm Hexagon NPU), use [`byow_npu_segmentation.launch.py`](../ros2/vkblox_examples/launch/byow_npu_segmentation.launch.py):
+`vkblox` does not bundle DNN weights or NPU inference runtimes (QNN/ONNX). To run an external 2D dynamic object segmentation node on the Arduino VENTUNO Q Hexagon NPU (for example, `yolov8n-seg` via `qrb_ros_nn_inference`), use [`ventuno_q_segmentation.launch.py`](../3rd/ventuno_q_segmentation/launch/ventuno_q_segmentation.launch.py):
 
 ```bash
-ros2 launch vkblox_examples byow_npu_segmentation.launch.py \
-  depth_topic:=/camera/depth/image_rect_raw \
-  camera_info_topic:=/camera/depth/camera_info \
-  color_topic:=/camera/color/image_raw \
-  mask_topic:=/npu_segmentation/mask \
-  global_frame:=odom
+ros2 launch ventuno_q_segmentation ventuno_q_segmentation.launch.py \
+  backend:=qrb_ros \
+  launch_qrb_inference:=True \
+  model_path:=/home/arduino/models/yolov8n-seg.bin
 ```
 
 The mask topic expects `sensor_msgs/msg/Image` (`mono8`) where non-zero pixels mark dynamic objects (such as humans) to exclude from static TSDF integration and route into the dynamic occupancy layer.

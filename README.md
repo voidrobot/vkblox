@@ -84,6 +84,7 @@ Measured on **Arduino VENTUNO Q** (`Qualcomm Dragonwing QCS8275`, `Adreno A623`,
 | [`ros2/vkblox_nav2/`](ros2/vkblox_nav2/) | `VkbloxCostmapLayer` Nav2 costmap plugin |
 | [`ros2/vkblox_rviz_plugin/`](ros2/vkblox_rviz_plugin/) | `VkbloxMesh` and `VkbloxVoxelBlockLayer` RViz2 displays |
 | [`ros2/vkblox_examples/`](ros2/vkblox_examples/) | Launch files, shared Nav2/RViz2 configs, and FastDDS UDP profiles |
+| [`3rd/ventuno_q_segmentation/`](3rd/ventuno_q_segmentation/) | Optional Arduino VENTUNO Q NPU 2D segmentation ROS 2 package (BYOW `mono8` mask publisher) |
 | [`docker/`](docker/) | Docker Compose stack and `demo.sh` runner for development and Isaac Sim 6.2.0 demos |
 | [`docs/`](docs/) | Setup and demo documentation |
 
